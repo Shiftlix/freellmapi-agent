@@ -1,8 +1,9 @@
 {
   "name": "freellmapi-agent",
-  "displayName": "FreeLLMAPI Agent",
-  "description": "Agente completo para VS Code conectado a FreeLLMAPI con telemetría real de tokens y cuotas",
+  "displayName": "%displayName%",
+  "description": "%description%",
   "version": "1.0.0",
+  "publisher": "shiftlix",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -10,15 +11,16 @@
     "AI",
     "Chat"
   ],
-  "main": "./out/extension.js",
+  "l10n": "./l10n",
+  "main": "./dist/extension.js",
   "activationEvents": [],
   "contributes": {
     "viewsContainers": {
       "activitybar": [
         {
           "id": "freellmapi-sidebar",
-          "title": "FreeLLMAPI Agent",
-          "icon": "$(sparkle)"
+          "title": "%viewsContainer.title%",
+          "icon": "media/icon.svg"
         }
       ]
     },
@@ -27,59 +29,76 @@
         {
           "type": "webview",
           "id": "freellmapi.chatView",
-          "name": "Agente FreeLLMAPI",
-          "icon": "$(sparkle)"
+          "name": "%view.chat.name%",
+          "icon": "media/icon.svg"
         }
       ]
     },
     "commands": [
       {
         "command": "freellmapi.focusChat",
-        "title": "FreeLLMAPI: Abrir Chat del Agente"
+        "title": "%cmd.focusChat%"
       },
       {
         "command": "freellmapi.sendSelection",
-        "title": "FreeLLMAPI: Enviar selección al Agente"
+        "title": "%cmd.sendSelection%"
       },
       {
         "command": "freellmapi.clearChat",
-        "title": "FreeLLMAPI: Limpiar conversación"
+        "title": "%cmd.clearChat%"
       },
       {
         "command": "freellmapi.refreshStats",
-        "title": "FreeLLMAPI: Actualizar métricas del servidor"
+        "title": "%cmd.refreshStats%"
       }
     ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "freellmapi.sendSelection",
+          "when": "editorHasSelection",
+          "group": "navigation"
+        }
+      ]
+    },
     "configuration": {
-      "title": "FreeLLMAPI Agent",
+      "title": "%config.title%",
       "properties": {
         "freellmapi.baseUrl": {
           "type": "string",
           "default": "http://127.0.0.1:31415/v1",
-          "description": "URL base del servidor FreeLLMAPI (/v1)"
+          "description": "%config.baseUrl.description%"
         },
         "freellmapi.apiKey": {
           "type": "string",
           "default": "",
-          "description": "Clave unificada de FreeLLMAPI (freellmapi-...)"
+          "description": "%config.apiKey.description%"
         },
         "freellmapi.defaultMode": {
           "type": "string",
           "default": "auto",
-          "description": "Modo de enrutamiento por defecto (auto, auto:fast, auto:smart o ID de modelo)"
+          "description": "%config.defaultMode.description%"
         },
         "freellmapi.enableTools": {
           "type": "boolean",
           "default": true,
-          "description": "Permitir al agente usar herramientas sobre archivos y terminal (con confirmación)"
+          "description": "%config.enableTools.description%"
+        },
+        "freellmapi.language": {
+          "type": "string",
+          "default": "auto",
+          "description": "%config.language.description%"
         }
       }
     }
   },
   "scripts": {
-    "vscode:prepublish": "npm run compile",
-    "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./"
+    "vscode:prepublish": "npx esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --minify && npm run compile:webview",
+    "compile:ext": "npx esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap",
+    "compile:webview": "npm --prefix webview-ui run build",
+    "compile": "npm run compile:ext && npm run compile:webview",
+    "check-types": "tsc --noEmit",
+    "watch": "npx esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap --watch"
   },
   "dependencies": {
     "openai": "^4.77.0"
@@ -87,6 +106,7 @@
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.85.0",
+    "esbuild": "^0.24.0",
     "typescript": "^5.4.0"
   }
 }
