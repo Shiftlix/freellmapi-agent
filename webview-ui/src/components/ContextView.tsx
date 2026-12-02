@@ -7,37 +7,72 @@ import type { TranslateFn } from '../i18n';
 export const SYSTEM_PRESETS: Array<{
   defaultName: string;
   labelKey: string;
-  prompt: string;
+  promptKey: string;
 }> = [
   {
-    defaultName: 'VS Code Agent',
-    labelKey: 'context.preset.agent',
-    prompt:
-      'You are an agentic coding assistant inside VS Code. Always reply in the same language the user writes in. Be clear and concise. When you need to inspect or modify the project, use the available tools.'
+    defaultName: 'General',
+    labelKey: 'context.preset.general',
+    promptKey: 'context.prompt.general'
   },
   {
-    defaultName: 'React / TypeScript',
-    labelKey: 'context.preset.react',
-    prompt:
-      'You are a senior frontend engineer specializing in React, TypeScript, and modern UI architecture. Prioritize clean components, strict typing, accessibility, and performance. Always reply in the same language the user writes in, and use workspace tools when needed.'
-  },
-  {
-    defaultName: 'Security Analyst',
-    labelKey: 'context.preset.security',
-    prompt:
-      'You are an application security (AppSec) auditor. Analyze code for vulnerabilities (OWASP Top 10, injections, secret leaks, XSS, CSRF, unsafe permissions) and propose concrete patches. Always reply in the same language the user writes in.'
-  },
-  {
-    defaultName: 'Database Architect',
-    labelKey: 'context.preset.db',
-    prompt:
-      'You are a database architect expert in SQL, PostgreSQL, indexing, normalization, safe migrations, and query optimization. Provide clear solutions and explain performance trade-offs. Always reply in the same language the user writes in.'
-  },
-  {
-    defaultName: 'Concise Mode',
+    defaultName: 'Concise',
     labelKey: 'context.preset.concise',
-    prompt:
-      'Be ultra concise: go straight to code, commands, or the exact fix without introductions or filler. Always reply in the same language the user writes in, and use workspace tools when reading or editing files.'
+    promptKey: 'context.prompt.concise'
+  },
+  {
+    defaultName: 'Frontend',
+    labelKey: 'context.preset.frontend',
+    promptKey: 'context.prompt.frontend'
+  },
+  {
+    defaultName: 'Backend',
+    labelKey: 'context.preset.backend',
+    promptKey: 'context.prompt.backend'
+  },
+  {
+    defaultName: 'Full-Stack',
+    labelKey: 'context.preset.fullstack',
+    promptKey: 'context.prompt.fullstack'
+  },
+  {
+    defaultName: 'SQL / DB',
+    labelKey: 'context.preset.db',
+    promptKey: 'context.prompt.db'
+  },
+  {
+    defaultName: 'Security',
+    labelKey: 'context.preset.security',
+    promptKey: 'context.prompt.security'
+  },
+  {
+    defaultName: 'Debug',
+    labelKey: 'context.preset.debug',
+    promptKey: 'context.prompt.debug'
+  },
+  {
+    defaultName: 'Reviewer',
+    labelKey: 'context.preset.reviewer',
+    promptKey: 'context.prompt.reviewer'
+  },
+  {
+    defaultName: 'Testing',
+    labelKey: 'context.preset.testing',
+    promptKey: 'context.prompt.testing'
+  },
+  {
+    defaultName: 'Refactor',
+    labelKey: 'context.preset.refactor',
+    promptKey: 'context.prompt.refactor'
+  },
+  {
+    defaultName: 'Performance',
+    labelKey: 'context.preset.performance',
+    promptKey: 'context.prompt.performance'
+  },
+  {
+    defaultName: 'DevOps',
+    labelKey: 'context.preset.devops',
+    promptKey: 'context.prompt.devops'
   }
 ];
 
@@ -85,34 +120,39 @@ export function ContextView({
             {t('context.description')}
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          <div className="role-pills-grid">
             {SYSTEM_PRESETS.map((p) => (
-              <Button
+              <button
                 key={p.defaultName}
-                label={t(p.labelKey)}
-                variant={draftPreset === p.defaultName ? 'primary' : 'secondary'}
-                size="sm"
+                type="button"
+                className={`role-pill-btn ${
+                  draftPreset === p.defaultName ? 'is-active' : ''
+                }`}
                 onClick={() => {
                   setDraftPreset(p.defaultName);
-                  setDraftPrompt(p.prompt);
+                  setDraftPrompt(t(p.promptKey));
                 }}
-              />
+              >
+                {t(p.labelKey)}
+              </button>
             ))}
           </div>
 
-          <TextArea
-            label={t('context.inputLabel')}
-            width="100%"
-            value={draftPrompt}
-            placeholder={t('context.inputPlaceholder')}
-            onChange={(val) => {
-              setDraftPrompt(val);
-              const matched = SYSTEM_PRESETS.find(
-                (p) => p.prompt.trim() === val.trim()
-              );
-              setDraftPreset(matched ? matched.defaultName : 'Custom');
-            }}
-          />
+          <div className="prompt-textarea-tall">
+            <TextArea
+              label={t('context.inputLabel')}
+              width="100%"
+              value={draftPrompt}
+              placeholder={t('context.inputPlaceholder')}
+              onChange={(val) => {
+                setDraftPrompt(val);
+                const matched = SYSTEM_PRESETS.find(
+                  (p) => t(p.promptKey).trim() === val.trim()
+                );
+                setDraftPreset(matched ? matched.defaultName : 'Custom');
+              }}
+            />
+          </div>
 
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
             <Button
@@ -121,7 +161,7 @@ export function ContextView({
               size="sm"
               onClick={() => {
                 setDraftPreset(SYSTEM_PRESETS[0].defaultName);
-                setDraftPrompt(SYSTEM_PRESETS[0].prompt);
+                setDraftPrompt(t(SYSTEM_PRESETS[0].promptKey));
               }}
             />
             <Button

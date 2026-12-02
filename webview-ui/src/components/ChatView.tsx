@@ -8,13 +8,21 @@ import {
   type MouseEvent
 } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
+import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Selector, type SelectorSection } from '@astryxdesign/core/Selector';
 import type { TranslateFn } from '../i18n';
-import type { AttachedItem, ModelOption, UiChatMessage } from '../types';
+import type {
+  AttachedItem,
+  ModelOption,
+  ToolActivityItem,
+  ToolApprovalRequest,
+  UiChatMessage
+} from '../types';
 import { formatRelativeTime, renderMarkdownHtml } from '../utils/markdown';
 import { SYSTEM_PRESETS } from './ContextView';
 import {
+  ArrowDownIcon,
   ArrowRightIcon,
   CopyIcon,
   ModelLogo,
@@ -26,7 +34,13 @@ import {
 interface ChatViewProps {
   t: TranslateFn;
   messages: UiChatMessage[];
-  streamingBubble: { text: string; thinking: string; tools: string[] } | null;
+  streamingBubble: {
+    text: string;
+    thinking: string;
+    tools: ToolActivityItem[];
+  } | null;
+  currentActivity: ToolActivityItem | null;
+  pendingApproval: ToolApprovalRequest | null;
   isStreaming: boolean;
   modelOptions: ModelOption[];
   selectedModel: string;
@@ -34,11 +48,17 @@ interface ChatViewProps {
   attachments: AttachedItem[];
   prefillSignal: { text: string; id: number } | null;
   onChangeModel: (model: string) => void;
+  onSelectPreset: (prompt: string, presetName: string) => void;
   onOpenContext: () => void;
   onPickAttachments: () => void;
   onRemoveAttachment: (id: string) => void;
   onSend: (text: string, includeContext: boolean) => void;
   onCancel: () => void;
+  onResolveApproval: (
+    id: string,
+    action: 'allowOnce' | 'allowChat' | 'allowAlwaysCommand' | 'reject',
+    reason?: string
+  ) => void;
   onCodeAction: (action: 'insert' | 'replace' | 'copy', code: string) => void;
   onCopyText: (text: string) => void;
 }
@@ -59,6 +79,31 @@ function ArrowDownTiny() {
       <path d="m19 12-7 7-7-7" />
     </svg>
   );
+}
+
+function formatToolLabel(
+  tool: ToolActivityItem | string,
+  t: TranslateFn
+): string {
+  if (typeof tool === 'string') {
+    if (tool === 'list_files') return t('tool.list_files');
+    return t('tool.generic', tool);
+  }
+  const target = tool.target || '';
+  if (tool.toolName === 'list_files') {
+    return t('tool.list_files');
+  }
+  if (tool.toolName === 'read_file') {
+    return t('tool.read_file', target || 'file');
+  }
+  if (tool.toolName === 'write_file') {
+    return t('tool.write_file', target || 'file');
+  }
+  if (tool.toolName === 'run_command') {
+    const shortCmd = target.length > 52 ? `${target.slice(0, 52)}...` : target;
+    return t('tool.run_command', shortCmd);
+  }
+  return t('tool.generic', tool.toolName);
 }
 
 function formatThinkSeconds(ms?: number): string {
@@ -133,12 +178,18 @@ const AssistantMessage = memo(function AssistantMessage({
   onMarkdownClick: (e: MouseEvent<HTMLDivElement>) => void;
   onCopyText: (text: string) => void;
 }) {
+  const isRejectedStop = item.text === '__REJECTED_STOP__';
+
   return (
     <div className="msg-assistant-wrap">
       {item.tools && item.tools.length > 0 && (
         <div className="msg-tools">
           {item.tools.map((tool, i) => (
-            <Badge key={`${tool}-${i}`} variant="neutral" label={`🛠 ${tool}`} />
+            <Badge
+              key={i}
+              variant="neutral"
+              label={`⚙ ${formatToolLabel(tool, t)}`}
+            />
           ))}
         </div>
       )}
@@ -154,6 +205,8 @@ const AssistantMessage = memo(function AssistantMessage({
 
       {item.isError ? (
         <CollapsibleError t={t} rawError={item.text} />
+      ) : isRejectedStop ? (
+        <div className="rejected-notice">{t('chat.rejectedStopped')}</div>
       ) : (
         <div
           onClick={onMarkdownClick}
@@ -165,7 +218,7 @@ const AssistantMessage = memo(function AssistantMessage({
 
       {!item.isError && (
         <div className="msg-footer">
-          {item.text && (
+          {item.text && !isRejectedStop && (
             <button
               type="button"
               className="msg-copy-btn"
@@ -213,6 +266,8 @@ export function ChatView({
   t,
   messages,
   streamingBubble,
+  currentActivity,
+  pendingApproval,
   isStreaming,
   modelOptions,
   selectedModel,
@@ -220,18 +275,28 @@ export function ChatView({
   attachments,
   prefillSignal,
   onChangeModel,
+  onSelectPreset,
   onOpenContext,
   onPickAttachments,
   onRemoveAttachment,
   onSend,
   onCancel,
+  onResolveApproval,
   onCodeAction,
   onCopyText
 }: ChatViewProps) {
   const [prompt, setPrompt] = useState('');
   const [includeEditorContext, setIncludeEditorContext] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+
   const logRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const isAtBottomRef = useRef(true);
+
+  useEffect(() => {
+    setRejectReason('');
+  }, [pendingApproval?.id]);
 
   useEffect(() => {
     if (prefillSignal) {
@@ -247,10 +312,29 @@ export function ChatView({
   }, [prefillSignal]);
 
   useEffect(() => {
-    if (logRef.current) {
-      logRef.current.scrollTop = logRef.current.scrollHeight;
+    const el = logRef.current;
+    if (!el) return;
+    if (isAtBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
     }
-  }, [messages, streamingBubble]);
+  }, [messages, streamingBubble, pendingApproval]);
+
+  const handleLogScroll = () => {
+    const el = logRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = distanceFromBottom < 48;
+    isAtBottomRef.current = atBottom;
+    setShowScrollBottom(!atBottom);
+  };
+
+  const scrollToBottom = () => {
+    const el = logRef.current;
+    if (!el) return;
+    isAtBottomRef.current = true;
+    setShowScrollBottom(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  };
 
   const resizeTextarea = () => {
     const el = textareaRef.current;
@@ -267,6 +351,8 @@ export function ChatView({
     const trimmed = prompt.trim();
     if (!trimmed && attachments.length === 0) return;
 
+    isAtBottomRef.current = true;
+    setShowScrollBottom(false);
     onSend(trimmed, includeEditorContext);
     setPrompt('');
     if (textareaRef.current) {
@@ -362,8 +448,8 @@ export function ChatView({
     isStreaming || prompt.trim().length > 0 || attachments.length > 0;
 
   return (
-    <div className="view-section">
-      {systemPresetName && systemPresetName !== 'VS Code Agent' && (
+    <div className="view-section" style={{ position: 'relative' }}>
+      {hasContent && systemPresetName && systemPresetName !== 'General' && (
         <div className="context-pill-bar">
           <button
             type="button"
@@ -379,11 +465,42 @@ export function ChatView({
         </div>
       )}
 
-      <div className="chat-log" ref={logRef}>
+      <div className="chat-log" ref={logRef} onScroll={handleLogScroll}>
         {!hasContent ? (
-          <div className="empty-state">
-            <div className="empty-state-title">{t('chat.emptyTitle')}</div>
-            <div>{t('chat.emptyHint')}</div>
+          <div className="empty-welcome-box">
+            <div>
+              <div className="empty-state-title">{t('chat.emptyTitle')}</div>
+              <div className="empty-welcome-sub">{t('chat.emptyHint')}</div>
+            </div>
+
+            <div className="empty-roles-card">
+              <div className="empty-roles-label">{t('chat.pickRoleLabel')}</div>
+              <div
+                className="role-pills-grid"
+                style={{ justifyContent: 'center' }}
+              >
+                {SYSTEM_PRESETS.map((p) => (
+                  <button
+                    key={p.defaultName}
+                    type="button"
+                    className={`role-pill-btn ${
+                      systemPresetName === p.defaultName ? 'is-active' : ''
+                    }`}
+                    onClick={() => onSelectPreset(t(p.promptKey), p.defaultName)}
+                  >
+                    {t(p.labelKey)}
+                  </button>
+                ))}
+              </div>
+              <div style={{ marginTop: 2 }}>
+                <Button
+                  label={t('chat.customizeRole')}
+                  variant="ghost"
+                  size="sm"
+                  onClick={onOpenContext}
+                />
+              </div>
+            </div>
           </div>
         ) : (
           <>
@@ -434,9 +551,9 @@ export function ChatView({
                   <div className="msg-tools">
                     {streamingBubble.tools.map((tool, i) => (
                       <Badge
-                        key={`${tool}-${i}`}
+                        key={i}
                         variant="neutral"
-                        label={`🛠 ${tool}`}
+                        label={`⚙ ${formatToolLabel(tool, t)}`}
                       />
                     ))}
                   </div>
@@ -455,7 +572,11 @@ export function ChatView({
                 {!streamingBubble.text &&
                   !streamingBubble.thinking &&
                   streamingBubble.tools.length > 0 && (
-                    <div style={{ opacity: 0.7 }}>{t('chat.analyzing')}</div>
+                    <div style={{ opacity: 0.65, fontSize: '12px' }}>
+                      {pendingApproval
+                        ? t('chat.waitingApproval')
+                        : t('chat.analyzing')}
+                    </div>
                   )}
 
                 {streamingBubble.text && (
@@ -471,6 +592,129 @@ export function ChatView({
           </>
         )}
       </div>
+
+      {showScrollBottom && hasContent && (
+        <button
+          type="button"
+          className="scroll-bottom-btn"
+          title={t('chat.scrollToBottom')}
+          onClick={scrollToBottom}
+        >
+          <ArrowDownIcon />
+        </button>
+      )}
+
+      {/* Tarjeta minimalista de aprobación inline */}
+      {pendingApproval && (
+        <div
+          className={`approval-card ${
+            pendingApproval.isDestructiveCommand ? 'is-destructive' : ''
+          }`}
+        >
+          <div className="approval-header">
+            <span className="approval-title">
+              {pendingApproval.toolName === 'run_command'
+                ? t('approval.runTitle')
+                : pendingApproval.toolName === 'write_file'
+                  ? t('approval.writeTitle')
+                  : t('approval.readTitle')}
+            </span>
+            {pendingApproval.isDestructiveCommand && (
+              <Badge variant="error" label={t('approval.destructiveBadge')} />
+            )}
+          </div>
+
+          <div className="approval-detail">
+            <code>{pendingApproval.title}</code>
+            {pendingApproval.detail !== pendingApproval.title && (
+              <div className="approval-subdetail">{pendingApproval.detail}</div>
+            )}
+          </div>
+
+          <div className="approval-actions">
+            <button
+              type="button"
+              className="approval-btn is-primary"
+              onClick={() =>
+                onResolveApproval(pendingApproval.id, 'allowOnce')
+              }
+            >
+              {pendingApproval.toolName === 'run_command'
+                ? t('approval.runOnce')
+                : t('approval.allowOnce')}
+            </button>
+
+            {pendingApproval.allowChatOption && (
+              <button
+                type="button"
+                className="approval-btn"
+                title={t('approval.allowChatTip')}
+                onClick={() =>
+                  onResolveApproval(pendingApproval.id, 'allowChat')
+                }
+              >
+                {t('approval.allowChatShort')}
+              </button>
+            )}
+
+            {pendingApproval.allowAlwaysCommandOption && (
+              <button
+                type="button"
+                className="approval-btn"
+                title={t('approval.allowAlwaysTip')}
+                onClick={() =>
+                  onResolveApproval(pendingApproval.id, 'allowAlwaysCommand')
+                }
+              >
+                {t('approval.allowAlwaysShort')}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="approval-btn is-reject"
+              onClick={() =>
+                onResolveApproval(
+                  pendingApproval.id,
+                  'reject',
+                  rejectReason.trim() || undefined
+                )
+              }
+            >
+              {rejectReason.trim()
+                ? t('approval.rejectWithFeedback')
+                : t('approval.reject')}
+            </button>
+          </div>
+
+          <input
+            type="text"
+            className="approval-reject-input"
+            placeholder={t('approval.rejectReasonPlaceholder')}
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                onResolveApproval(
+                  pendingApproval.id,
+                  'reject',
+                  rejectReason.trim() || undefined
+                );
+              }
+            }}
+          />
+        </div>
+      )}
+
+      {/* Barra de actividad en vivo sobre la caja de texto */}
+      {isStreaming && currentActivity && !pendingApproval && (
+        <div className="activity-bar">
+          <span className="thinking-dot is-live" />
+          <span className="activity-bar-text">
+            {formatToolLabel(currentActivity, t)}
+          </span>
+        </div>
+      )}
 
       <div className="composer">
         {attachments.length > 0 && (
@@ -520,13 +764,15 @@ export function ChatView({
 
         <div className="composer-footer">
           <div className="composer-left">
-            <IconButton
-              label={t('chat.attachFiles')}
-              variant="ghost"
-              size="sm"
-              icon={<PlusIcon />}
-              onClick={onPickAttachments}
-            />
+            <span className="tip-wrap tip-up-left" data-tip={t('chat.attachFiles')}>
+              <IconButton
+                label={t('chat.attachFiles')}
+                variant="ghost"
+                size="sm"
+                icon={<PlusIcon />}
+                onClick={onPickAttachments}
+              />
+            </span>
 
             <div className="selector-slot">
               <Selector
@@ -543,7 +789,14 @@ export function ChatView({
               />
             </div>
 
-            <span className={includeEditorContext ? 'ctx-active-pill' : ''}>
+            <span
+              className={`tip-wrap tip-up-left ${includeEditorContext ? 'ctx-active-pill' : ''}`}
+              data-tip={
+                includeEditorContext
+                  ? t('chat.attachEditorOn')
+                  : t('chat.attachEditorOff')
+              }
+            >
               <IconButton
                 label={
                   includeEditorContext
@@ -558,15 +811,22 @@ export function ChatView({
             </span>
           </div>
 
-          <IconButton
-            label={
+          <span
+            className="tip-wrap tip-up-right"
+            data-tip={
               isStreaming ? t('chat.cancelGeneration') : t('chat.sendMessage')
             }
-            variant={canSend ? 'primary' : 'secondary'}
-            size="sm"
-            icon={isStreaming ? <StopIcon /> : <ArrowRightIcon />}
-            onClick={handleSend}
-          />
+          >
+            <IconButton
+              label={
+                isStreaming ? t('chat.cancelGeneration') : t('chat.sendMessage')
+              }
+              variant={canSend ? 'primary' : 'secondary'}
+              size="sm"
+              icon={isStreaming ? <StopIcon /> : <ArrowRightIcon />}
+              onClick={handleSend}
+            />
+          </span>
         </div>
       </div>
     </div>

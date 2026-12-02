@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { ChatViewProvider } from './chatViewProvider';
+import { clearAgentTerminal } from './terminalRunner';
 
 export function activate(context: vscode.ExtensionContext): void {
   const provider = new ChatViewProvider(
@@ -36,6 +37,9 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.l10n.t('FreeLLMAPI metrics refreshed'),
         2500
       );
+    }),
+    vscode.commands.registerCommand('freellmapi.clearTerminal', () => {
+      clearAgentTerminal();
     })
   );
 }

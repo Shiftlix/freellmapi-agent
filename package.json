@@ -50,6 +50,10 @@
       {
         "command": "freellmapi.refreshStats",
         "title": "%cmd.refreshStats%"
+      },
+      {
+        "command": "freellmapi.clearTerminal",
+        "title": "%cmd.clearTerminal%"
       }
     ],
     "menus": {
@@ -58,6 +62,12 @@
           "command": "freellmapi.sendSelection",
           "when": "editorHasSelection",
           "group": "navigation"
+        }
+      ],
+      "terminal/context": [
+        {
+          "command": "freellmapi.clearTerminal",
+          "group": "1_clear"
         }
       ]
     },

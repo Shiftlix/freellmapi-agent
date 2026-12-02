@@ -1,12 +1,41 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
-import { exec } from 'child_process';
-import { promisify } from 'util';
 import type OpenAI from 'openai';
+import { runCommandInLiveTerminal } from './terminalRunner';
 
-const execAsync = promisify(exec);
 const MAX_OUTPUT_CHARS = 15000;
+
+export type ApprovalDecision =
+  | { action: 'allowOnce' }
+  | { action: 'allowChat' }
+  | { action: 'allowAlwaysCommand'; commandKey: string }
+  | { action: 'reject'; reason?: string };
+
+export interface ToolApprovalRequest {
+  id: string;
+  toolName: 'read_file' | 'write_file' | 'run_command';
+  title: string;
+  detail: string;
+  commandKey?: string;
+  allowChatOption: boolean;
+  allowAlwaysCommandOption: boolean;
+  isDestructiveCommand?: boolean;
+}
+
+export interface ToolExecutionContext {
+  signal?: AbortSignal;
+  isWriteAllowedInChat: () => boolean;
+  isCommandAllowedInChat: (command: string) => boolean;
+  isCommandAlwaysAllowed: (commandKey: string) => boolean;
+  requestApproval: (req: ToolApprovalRequest) => Promise<ApprovalDecision>;
+}
+
+export interface ToolExecutionResult {
+  output: string;
+  rejected?: boolean;
+  stopTurn?: boolean;
+}
 
 export const AGENT_TOOL_DEFINITIONS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
   {
@@ -82,6 +111,41 @@ export const AGENT_TOOL_DEFINITIONS: OpenAI.Chat.Completions.ChatCompletionTool[
   }
 ];
 
+export function parseToolSummary(
+  name: string,
+  rawArgs: string
+): { toolName: string; target: string } {
+  try {
+    const args = rawArgs ? (JSON.parse(rawArgs) as Record<string, unknown>) : {};
+    if (name === 'list_files') {
+      const p = typeof args.globPattern === 'string' ? args.globPattern.trim() : '';
+      return { toolName: name, target: p === '**/*' ? '' : p };
+    }
+    if (name === 'read_file' || name === 'write_file') {
+      return {
+        toolName: name,
+        target: String(args.relativePath || '').trim()
+      };
+    }
+    if (name === 'run_command') {
+      return {
+        toolName: name,
+        target: String(args.command || '').trim()
+      };
+    }
+  } catch {
+    // Ignorar JSON parcial o inválido
+  }
+  return { toolName: name, target: '' };
+}
+
+export function isDestructiveShellCommand(command: string): boolean {
+  const c = command.trim();
+  return /(\brm\s+-[a-z]*[rf]|\bsudo\b|\bmkfs\b|\bdd\b\s+if=|>\s*\/dev\/|\bcurl\b[^|]*\|\s*(?:sh|bash|zsh)|\bwget\b[^|]*\|\s*(?:sh|bash|zsh)|\bchmod\s+777\b|\bshutdown\b|\breboot\b|\bgit\s+push\s+--force\b|\bgit\s+reset\s+--hard\b)/i.test(
+    c
+  );
+}
+
 function truncateText(text: string, maxChars = MAX_OUTPUT_CHARS): string {
   if (text.length <= maxChars) {
     return text;
@@ -106,7 +170,10 @@ function resolveWorkspaceUri(relativePath: string): vscode.Uri | undefined {
   const realRoot = getRealWorkspaceRoot(normalizedRoot);
   const target = path.resolve(normalizedRoot, relativePath);
 
-  if (target !== normalizedRoot && !target.startsWith(`${normalizedRoot}${path.sep}`)) {
+  if (
+    target !== normalizedRoot &&
+    !target.startsWith(`${normalizedRoot}${path.sep}`)
+  ) {
     throw new Error('Access denied: path points outside the workspace.');
   }
 
@@ -120,7 +187,10 @@ function resolveWorkspaceUri(relativePath: string): vscode.Uri | undefined {
   }
   if (fs.existsSync(probe)) {
     const realProbe = fs.realpathSync(probe);
-    if (realProbe !== realRoot && !realProbe.startsWith(`${realRoot}${path.sep}`)) {
+    if (
+      realProbe !== realRoot &&
+      !realProbe.startsWith(`${realRoot}${path.sep}`)
+    ) {
       throw new Error('Access denied: symlink points outside the workspace.');
     }
   }
@@ -156,11 +226,14 @@ function isSensitiveRelativePath(relativePath: string): boolean {
 
 export async function executeAgentTool(
   name: string,
-  rawArgs: string
-): Promise<string> {
+  rawArgs: string,
+  ctx: ToolExecutionContext
+): Promise<ToolExecutionResult> {
   const folders = vscode.workspace.workspaceFolders;
   if (!folders || folders.length === 0) {
-    return 'Error: No folder or workspace is open in VS Code.';
+    return {
+      output: 'Error: No folder or workspace is open in VS Code.'
+    };
   }
   const workspaceRoot = folders[0].uri.fsPath;
 
@@ -168,7 +241,9 @@ export async function executeAgentTool(
   try {
     args = rawArgs ? (JSON.parse(rawArgs) as Record<string, unknown>) : {};
   } catch {
-    return 'Error: Invalid JSON arguments in tool call.';
+    return {
+      output: 'Error: Invalid JSON arguments in tool call.'
+    };
   }
 
   if (name === 'list_files') {
@@ -183,43 +258,49 @@ export async function executeAgentTool(
       150
     );
     const files = uris.map((u) => vscode.workspace.asRelativePath(u));
-    return JSON.stringify({ count: files.length, files }, null, 2);
+    return {
+      output: JSON.stringify({ count: files.length, files }, null, 2)
+    };
   }
 
   if (name === 'read_file') {
     const rel = String(args.relativePath || '').trim();
     if (!rel) {
-      return 'Error: Missing relativePath.';
+      return { output: 'Error: Missing relativePath.' };
     }
     try {
       const uri = resolveWorkspaceUri(rel);
       if (!uri) {
-        return 'Error: Workspace unavailable.';
+        return { output: 'Error: Workspace unavailable.' };
       }
 
       if (isSensitiveRelativePath(rel)) {
-        const allowBtn = vscode.l10n.t('Allow');
-        const denyBtn = vscode.l10n.t('Deny');
-        const choice = await vscode.window.showWarningMessage(
-          vscode.l10n.t(
-            'The agent wants to read a potentially sensitive file ("{0}"). Allow?',
-            rel
-          ),
-          { modal: false },
-          allowBtn,
-          denyBtn
-        );
-        if (choice !== allowBtn) {
-          return `Access denied by user for sensitive file "${rel}".`;
+        const decision = await ctx.requestApproval({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          toolName: 'read_file',
+          title: rel,
+          detail: rel,
+          allowChatOption: false,
+          allowAlwaysCommandOption: false
+        });
+        if (decision.action === 'reject') {
+          const reason = decision.reason?.trim();
+          return {
+            output: reason
+              ? `User rejected reading sensitive file "${rel}" with feedback: ${reason}`
+              : `Access denied by user for sensitive file "${rel}".`,
+            rejected: true,
+            stopTurn: !reason
+          };
         }
       }
 
       const bytes = await vscode.workspace.fs.readFile(uri);
       const text = Buffer.from(bytes).toString('utf8');
-      return truncateText(text, 20000);
+      return { output: truncateText(text, 20000) };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      return `Error reading file "${rel}": ${msg}`;
+      return { output: `Error reading file "${rel}": ${msg}` };
     }
   }
 
@@ -227,16 +308,18 @@ export async function executeAgentTool(
     const rel = String(args.relativePath || '').trim();
     const content = String(args.content ?? '');
     if (!rel) {
-      return 'Error: Missing relativePath.';
+      return { output: 'Error: Missing relativePath.' };
     }
     try {
       const uri = resolveWorkspaceUri(rel);
       if (!uri) {
-        return 'Error: Workspace unavailable.';
+        return { output: 'Error: Workspace unavailable.' };
       }
 
       if (rel.replace(/\\/g, '/').toLowerCase().split('/').includes('.git')) {
-        return `Access denied: modifying files inside .git is not allowed ("${rel}").`;
+        return {
+          output: `Access denied: modifying files inside .git is not allowed ("${rel}").`
+        };
       }
 
       let exists = false;
@@ -250,96 +333,115 @@ export async function executeAgentTool(
       const openDoc = vscode.workspace.textDocuments.find(
         (d) => d.uri.fsPath === uri.fsPath
       );
-      const dirtyNote = openDoc?.isDirty
-        ? vscode.l10n.t(' (WARNING: you have unsaved changes in the editor for this file)')
-        : '';
       const lineCount = content.split(/\r?\n/).length;
-      const actionLabel = exists
-        ? vscode.l10n.t('overwrite')
-        : vscode.l10n.t('create');
+      const isSensitive = isSensitiveRelativePath(rel);
+      const needsApproval = isSensitive || !ctx.isWriteAllowedInChat();
 
-      const allowBtn = vscode.l10n.t('Allow');
-      const denyBtn = vscode.l10n.t('Deny');
+      if (needsApproval) {
+        const detail =
+          `${exists ? 'overwrite' : 'create'} · ${lineCount} lines` +
+          (openDoc?.isDirty ? ' · UNSAVED CHANGES IN EDITOR' : '') +
+          (isSensitive ? ' · SENSITIVE FILE' : '');
 
-      const choice = await vscode.window.showInformationMessage(
-        vscode.l10n.t(
-          'The agent wants to {0} "{1}" ({2} lines){3}. Allow?',
-          actionLabel,
-          rel,
-          lineCount,
-          dirtyNote
-        ),
-        { modal: false },
-        allowBtn,
-        denyBtn
-      );
-      if (choice !== allowBtn) {
-        return `Action cancelled by user: "${rel}" was not modified.`;
+        const decision = await ctx.requestApproval({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          toolName: 'write_file',
+          title: rel,
+          detail,
+          allowChatOption: !isSensitive,
+          allowAlwaysCommandOption: false
+        });
+
+        if (decision.action === 'reject') {
+          const reason = decision.reason?.trim();
+          return {
+            output: reason
+              ? `User rejected writing "${rel}" with feedback: ${reason}`
+              : `Action cancelled by user: "${rel}" was not modified.`,
+            rejected: true,
+            stopTurn: !reason
+          };
+        }
       }
 
       await vscode.workspace.fs.createDirectory(
         vscode.Uri.file(path.dirname(uri.fsPath))
       );
       await vscode.workspace.fs.writeFile(uri, Buffer.from(content, 'utf8'));
-      return `File ${exists ? 'updated' : 'created'} successfully: ${rel}`;
+      return {
+        output: `File ${exists ? 'updated' : 'created'} successfully: ${rel}`
+      };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      return `Error writing file "${rel}": ${msg}`;
+      return { output: `Error writing file "${rel}": ${msg}` };
     }
   }
 
   if (name === 'run_command') {
     const command = String(args.command || '').trim();
     if (!command) {
-      return 'Error: Empty command.';
+      return { output: 'Error: Empty command.' };
     }
 
-    const runBtn = vscode.l10n.t('Run');
-    const cancelBtn = vscode.l10n.t('Cancel');
-    const choice = await vscode.window.showWarningMessage(
-      vscode.l10n.t('The agent wants to run: {0}', command),
-      { modal: false },
-      runBtn,
-      cancelBtn
-    );
-    if (choice !== runBtn) {
-      return `Command cancelled by user: ${command}`;
-    }
+    const commandKey = command;
+    const isDestructive = isDestructiveShellCommand(command);
+    const preApproved =
+      !isDestructive &&
+      (ctx.isCommandAlwaysAllowed(commandKey) ||
+        ctx.isCommandAllowedInChat(command));
 
-    try {
-      const { stdout, stderr } = await execAsync(command, {
-        cwd: workspaceRoot,
-        timeout: 30000,
-        maxBuffer: 1024 * 1024
+    if (!preApproved) {
+      const decision = await ctx.requestApproval({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        toolName: 'run_command',
+        title: command,
+        detail: command,
+        commandKey,
+        allowChatOption: !isDestructive,
+        allowAlwaysCommandOption: !isDestructive,
+        isDestructiveCommand: isDestructive
       });
-      return JSON.stringify(
-        {
-          exitCode: 0,
-          stdout: truncateText(stdout.trim()),
-          stderr: truncateText(stderr.trim())
-        },
-        null,
-        2
-      );
-    } catch (err: unknown) {
-      const e = err as {
-        message?: string;
-        code?: number | string;
-        stdout?: string;
-        stderr?: string;
-      };
-      return JSON.stringify(
-        {
-          exitCode: e.code ?? 1,
-          error: e.message || String(err),
-          stdout: truncateText((e.stdout || '').trim()),
-          stderr: truncateText((e.stderr || '').trim())
-        },
-        null,
-        2
-      );
+
+      if (decision.action === 'reject') {
+        const reason = decision.reason?.trim();
+        return {
+          output: reason
+            ? `User rejected command "${command}" with feedback: ${reason}`
+            : `Command rejected by user: ${command}`,
+          rejected: true,
+          stopTurn: !reason
+        };
+      }
     }
+
+    const res = await runCommandInLiveTerminal({
+      command,
+      cwd: workspaceRoot,
+      timeoutMs: 60000,
+      signal: ctx.signal
+    });
+
+    if (res.aborted) {
+      return {
+        output: `Command cancelled: ${command}`,
+        rejected: true,
+        stopTurn: true
+      };
+    }
+
+    return {
+      output: JSON.stringify(
+        {
+          exitCode: res.exitCode,
+          timedOut: res.timedOut || undefined,
+          stdout: truncateText(res.stdout.trim()),
+          stderr: truncateText(res.stderr.trim())
+        },
+        null,
+        2
+      )
+    };
   }
 
-  return `Unknown tool: ${name}`;
+  return { output: `Unknown tool: ${name}` };
 }

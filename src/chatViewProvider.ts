@@ -12,18 +12,26 @@ import {
   TelemetrySummary,
   UsageRecord
 } from './freellmapiClient';
-import { AGENT_TOOL_DEFINITIONS, executeAgentTool } from './agentTools';
+import {
+  AGENT_TOOL_DEFINITIONS,
+  type ApprovalDecision,
+  executeAgentTool,
+  parseToolSummary,
+  type ToolApprovalRequest
+} from './agentTools';
 
 const STORAGE_KEY_USAGE = 'freellmapi.usageHistory.v1';
 const STORAGE_KEY_SESSIONS = 'freellmapi.chatSessions.v1';
+const STORAGE_KEY_FOLDERS = 'freellmapi.chatFolders.v1';
+const STORAGE_KEY_ALLOWED_CMDS = 'freellmapi.allowedCommands.v1';
 const SECRET_KEY_API = 'freellmapi.apiKey';
 const SECRET_KEY_DASHBOARD = 'freellmapi.dashboardToken';
 const MAX_USAGE_HISTORY = 200;
-const MAX_SAVED_SESSIONS = 25;
+const MAX_SAVED_SESSIONS = 40;
 
-const DEFAULT_SYSTEM_PRESET = 'VS Code Agent';
+const DEFAULT_SYSTEM_PRESET = 'General';
 const DEFAULT_SYSTEM_PROMPT =
-  'You are an agentic coding assistant inside VS Code. Always reply in the same language the user writes in. Be clear and concise. When you need to inspect or modify the project, use the available tools.';
+  'You are a helpful coding assistant. Always reply in the same language the user writes in. Be clear and concise. When you need to inspect or modify the project, use the available workspace tools.';
 
 interface TurnMetrics {
   resolvedModel: string;
@@ -42,6 +50,11 @@ interface AttachedItem {
   dataUrl?: string;
 }
 
+export interface ToolActivityItem {
+  toolName: string;
+  target: string;
+}
+
 interface UiChatMessage {
   role: 'user' | 'assistant';
   text: string;
@@ -50,15 +63,24 @@ interface UiChatMessage {
   createdAt?: number;
   withContext?: boolean;
   attachmentNames?: string[];
-  tools?: string[];
+  tools?: Array<ToolActivityItem | string>;
   metrics?: TurnMetrics;
   isError?: boolean;
+}
+
+interface ChatFolder {
+  id: string;
+  name: string;
+  isCollapsed?: boolean;
+  createdAt: number;
 }
 
 interface SavedConversation {
   id: string;
   title: string;
   hasCustomTitle?: boolean;
+  isPinned?: boolean;
+  folderId?: string | null;
   systemPrompt?: string;
   systemPresetName?: string;
   updatedAt: number;
@@ -70,6 +92,8 @@ interface SavedConversation {
 interface SessionSummary {
   id: string;
   title: string;
+  isPinned?: boolean;
+  folderId?: string | null;
   systemPresetName?: string;
   updatedAt: number;
   model: string;
@@ -101,6 +125,15 @@ export class ChatViewProvider
   private activeRequestId = 0;
   private isGenerating = false;
 
+  private writeAllowedInChat = false;
+  private commandAllowedInChat = false;
+  private allowedCommands: string[] = [];
+  private pendingApproval?: {
+    id: string;
+    request: ToolApprovalRequest;
+    resolve: (decision: ApprovalDecision) => void;
+  };
+
   private currentSessionId: string | null = null;
   private currentSystemPrompt = DEFAULT_SYSTEM_PROMPT;
   private currentSystemPresetName = DEFAULT_SYSTEM_PRESET;
@@ -109,6 +142,7 @@ export class ChatViewProvider
   ];
   private currentUiMessages: UiChatMessage[] = [];
   private savedSessions: SavedConversation[] = [];
+  private chatFolders: ChatFolder[] = [];
   private usageHistory: UsageRecord[] = [];
   private serverBudget: ServerBudgetSnapshot = EMPTY_BUDGET;
   private modelOptions: ModelOption[] = [];
@@ -129,12 +163,30 @@ export class ChatViewProvider
       STORAGE_KEY_SESSIONS,
       []
     );
+    this.chatFolders = this.globalState.get<ChatFolder[]>(
+      STORAGE_KEY_FOLDERS,
+      []
+    );
+    this.allowedCommands = this.globalState.get<string[]>(
+      STORAGE_KEY_ALLOWED_CMDS,
+      []
+    );
   }
 
   public dispose(): void {
+    this.rejectPendingApproval();
     this.activeAbortController?.abort();
     this.activeAbortController = undefined;
     this.isGenerating = false;
+  }
+
+  private rejectPendingApproval(reason?: string): void {
+    if (this.pendingApproval) {
+      const pending = this.pendingApproval;
+      this.pendingApproval = undefined;
+      pending.resolve({ action: 'reject', reason });
+      this.view?.webview.postMessage({ type: 'toolApprovalClear' });
+    }
   }
 
   public resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -152,6 +204,7 @@ export class ChatViewProvider
 
     webviewView.onDidDispose(() => {
       this.webviewReady = false;
+      this.rejectPendingApproval();
       if (this.view === webviewView) {
         this.view = undefined;
       }
@@ -247,6 +300,9 @@ export class ChatViewProvider
         case 'cancelGeneration':
           this.cancelGeneration();
           break;
+        case 'toolApprovalResponse':
+          await this.handleToolApprovalResponse(msg);
+          break;
         case 'insertCode':
           await this.insertCodeAtCursor(String(msg.code || ''));
           break;
@@ -267,10 +323,37 @@ export class ChatViewProvider
           this.loadConversation(String(msg.sessionId || ''));
           break;
         case 'renameSession':
-          await this.renameConversation(String(msg.sessionId || ''));
+          await this.renameConversationInline(
+            String(msg.sessionId || ''),
+            String(msg.title || '')
+          );
           break;
         case 'deleteSession':
-          await this.deleteConversation(String(msg.sessionId || ''));
+          await this.deleteConversationInline(String(msg.sessionId || ''));
+          break;
+        case 'togglePinSession':
+          await this.togglePinConversation(String(msg.sessionId || ''));
+          break;
+        case 'moveSessionToFolder':
+          await this.moveSessionToFolder(
+            String(msg.sessionId || ''),
+            msg.folderId ? String(msg.folderId) : null
+          );
+          break;
+        case 'createFolder':
+          await this.createFolder(String(msg.name || ''));
+          break;
+        case 'renameFolder':
+          await this.renameFolder(
+            String(msg.folderId || ''),
+            String(msg.name || '')
+          );
+          break;
+        case 'deleteFolder':
+          await this.deleteFolder(String(msg.folderId || ''));
+          break;
+        case 'toggleFolderCollapse':
+          await this.toggleFolderCollapse(String(msg.folderId || ''));
           break;
         case 'clearStats':
           this.usageHistory = [];
@@ -284,6 +367,52 @@ export class ChatViewProvider
           await this.refreshGatewayTelemetry();
           break;
       }
+    });
+  }
+
+  private async handleToolApprovalResponse(msg: {
+    id?: string;
+    action?: string;
+    reason?: string;
+  }): Promise<void> {
+    if (!this.pendingApproval || this.pendingApproval.id !== msg.id) {
+      return;
+    }
+
+    const pending = this.pendingApproval;
+    this.pendingApproval = undefined;
+    this.view?.webview.postMessage({ type: 'toolApprovalClear' });
+
+    const action = String(msg.action || 'reject');
+    if (action === 'allowOnce') {
+      pending.resolve({ action: 'allowOnce' });
+      return;
+    }
+    if (action === 'allowChat') {
+      if (pending.request.toolName === 'write_file') {
+        this.writeAllowedInChat = true;
+      } else if (pending.request.toolName === 'run_command') {
+        this.commandAllowedInChat = true;
+      }
+      pending.resolve({ action: 'allowChat' });
+      return;
+    }
+    if (action === 'allowAlwaysCommand' && pending.request.commandKey) {
+      const cmdKey = pending.request.commandKey;
+      if (!this.allowedCommands.includes(cmdKey)) {
+        this.allowedCommands = [...this.allowedCommands, cmdKey];
+        await this.globalState.update(
+          STORAGE_KEY_ALLOWED_CMDS,
+          this.allowedCommands
+        );
+      }
+      pending.resolve({ action: 'allowAlwaysCommand', commandKey: cmdKey });
+      return;
+    }
+
+    pending.resolve({
+      action: 'reject',
+      reason: typeof msg.reason === 'string' ? msg.reason.trim() : undefined
     });
   }
 
@@ -306,6 +435,7 @@ export class ChatViewProvider
       return;
     }
     this.activeRequestId++;
+    this.rejectPendingApproval();
     this.activeAbortController?.abort();
     this.activeAbortController = undefined;
     this.isGenerating = false;
@@ -314,10 +444,13 @@ export class ChatViewProvider
 
   public clearConversation(): void {
     this.activeRequestId++;
+    this.rejectPendingApproval();
     this.activeAbortController?.abort();
     this.activeAbortController = undefined;
     this.isGenerating = false;
 
+    this.writeAllowedInChat = false;
+    this.commandAllowedInChat = false;
     this.currentSessionId = null;
     this.currentSystemPrompt = DEFAULT_SYSTEM_PROMPT;
     this.currentSystemPresetName = DEFAULT_SYSTEM_PRESET;
@@ -359,7 +492,7 @@ export class ChatViewProvider
       systemPresetName: this.currentSystemPresetName
     });
     vscode.window.setStatusBarMessage(
-      vscode.l10n.t('Conversation context updated: {0}', this.currentSystemPresetName),
+      vscode.l10n.t('Role updated: {0}', this.currentSystemPresetName),
       2500
     );
   }
@@ -371,10 +504,13 @@ export class ChatViewProvider
     }
 
     this.activeRequestId++;
+    this.rejectPendingApproval();
     this.activeAbortController?.abort();
     this.activeAbortController = undefined;
     this.isGenerating = false;
 
+    this.writeAllowedInChat = false;
+    this.commandAllowedInChat = false;
     this.currentSessionId = found.id;
     this.currentSystemPrompt = found.systemPrompt || DEFAULT_SYSTEM_PROMPT;
     this.currentSystemPresetName =
@@ -412,26 +548,13 @@ export class ChatViewProvider
     this.pushSessions();
   }
 
-  private async renameConversation(sessionId: string): Promise<void> {
+  private async renameConversationInline(
+    sessionId: string,
+    newTitle: string
+  ): Promise<void> {
     const found = this.savedSessions.find((s) => s.id === sessionId);
-    if (!found) {
-      return;
-    }
-
-    const nextTitle = await vscode.window.showInputBox({
-      title: vscode.l10n.t('Rename conversation'),
-      prompt: vscode.l10n.t('Enter a new title for this conversation'),
-      value: found.title,
-      validateInput: (val) =>
-        val.trim().length === 0 ? vscode.l10n.t('Name cannot be empty.') : undefined
-    });
-
-    if (nextTitle === undefined) {
-      return;
-    }
-
-    const cleaned = nextTitle.trim();
-    if (!cleaned) {
+    const cleaned = newTitle.trim();
+    if (!found || !cleaned) {
       return;
     }
 
@@ -441,19 +564,9 @@ export class ChatViewProvider
     this.pushSessions();
   }
 
-  private async deleteConversation(sessionId: string): Promise<void> {
+  private async deleteConversationInline(sessionId: string): Promise<void> {
     const found = this.savedSessions.find((s) => s.id === sessionId);
     if (!found) {
-      return;
-    }
-
-    const deleteLabel = vscode.l10n.t('Delete');
-    const choice = await vscode.window.showWarningMessage(
-      vscode.l10n.t('Delete conversation "{0}"?', found.title),
-      { modal: true, detail: vscode.l10n.t('This action cannot be undone.') },
-      deleteLabel
-    );
-    if (choice !== deleteLabel) {
       return;
     }
 
@@ -465,6 +578,83 @@ export class ChatViewProvider
     } else {
       this.pushSessions();
     }
+  }
+
+  private async togglePinConversation(sessionId: string): Promise<void> {
+    const found = this.savedSessions.find((s) => s.id === sessionId);
+    if (!found) {
+      return;
+    }
+    found.isPinned = !found.isPinned;
+    await this.globalState.update(STORAGE_KEY_SESSIONS, this.savedSessions);
+    this.pushSessions();
+  }
+
+  private async moveSessionToFolder(
+    sessionId: string,
+    folderId: string | null
+  ): Promise<void> {
+    const found = this.savedSessions.find((s) => s.id === sessionId);
+    if (!found) {
+      return;
+    }
+    if (folderId && !this.chatFolders.some((f) => f.id === folderId)) {
+      return;
+    }
+    found.folderId = folderId;
+    await this.globalState.update(STORAGE_KEY_SESSIONS, this.savedSessions);
+    this.pushSessions();
+  }
+
+  private async createFolder(name: string): Promise<void> {
+    const cleaned = name.trim();
+    if (!cleaned) {
+      return;
+    }
+    const folder: ChatFolder = {
+      id: `fld-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleaned,
+      isCollapsed: false,
+      createdAt: Date.now()
+    };
+    this.chatFolders = [folder, ...this.chatFolders];
+    await this.globalState.update(STORAGE_KEY_FOLDERS, this.chatFolders);
+    this.pushSessions();
+  }
+
+  private async renameFolder(folderId: string, name: string): Promise<void> {
+    const folder = this.chatFolders.find((f) => f.id === folderId);
+    const cleaned = name.trim();
+    if (!folder || !cleaned) {
+      return;
+    }
+    folder.name = cleaned;
+    await this.globalState.update(STORAGE_KEY_FOLDERS, this.chatFolders);
+    this.pushSessions();
+  }
+
+  private async deleteFolder(folderId: string): Promise<void> {
+    this.chatFolders = this.chatFolders.filter((f) => f.id !== folderId);
+    for (const s of this.savedSessions) {
+      if (s.folderId === folderId) {
+        s.folderId = null;
+      }
+    }
+    await Promise.all([
+      this.globalState.update(STORAGE_KEY_FOLDERS, this.chatFolders),
+      this.globalState.update(STORAGE_KEY_SESSIONS, this.savedSessions)
+    ]);
+    this.pushSessions();
+  }
+
+  private async toggleFolderCollapse(folderId: string): Promise<void> {
+    const folder = this.chatFolders.find((f) => f.id === folderId);
+    if (!folder) {
+      return;
+    }
+    folder.isCollapsed = !folder.isCollapsed;
+    await this.globalState.update(STORAGE_KEY_FOLDERS, this.chatFolders);
+    this.pushSessions();
   }
 
   private sanitizeMessagesForStorage(
@@ -510,6 +700,8 @@ export class ChatViewProvider
       id: this.currentSessionId,
       title,
       hasCustomTitle,
+      isPinned: Boolean(existing?.isPinned),
+      folderId: existing?.folderId ?? null,
       systemPrompt: this.currentSystemPrompt,
       systemPresetName: this.currentSystemPresetName,
       updatedAt: Date.now(),
@@ -534,6 +726,8 @@ export class ChatViewProvider
     const summaries: SessionSummary[] = this.savedSessions.map((s) => ({
       id: s.id,
       title: s.title,
+      isPinned: Boolean(s.isPinned),
+      folderId: s.folderId ?? null,
       systemPresetName: s.systemPresetName,
       updatedAt: s.updatedAt,
       model: s.model,
@@ -542,6 +736,7 @@ export class ChatViewProvider
     this.view?.webview.postMessage({
       type: 'sessionsUpdated',
       sessions: summaries,
+      folders: this.chatFolders,
       activeSessionId: this.currentSessionId,
       activeTitle: active?.title || ''
     });
@@ -780,6 +975,18 @@ export class ChatViewProvider
     return `\n\n[Active Context - ${relPath} (lines ${startLine + 1}-${endLine + 1})]\n\`\`\`\n${snippet}\n\`\`\``;
   }
 
+  private requestApprovalFromWebview(
+    req: ToolApprovalRequest
+  ): Promise<ApprovalDecision> {
+    return new Promise<ApprovalDecision>((resolve) => {
+      this.pendingApproval = { id: req.id, request: req, resolve };
+      this.view?.webview.postMessage({
+        type: 'toolApprovalRequest',
+        request: req
+      });
+    });
+  }
+
   private async handleUserPrompt(
     rawText: string,
     includeContext: boolean,
@@ -874,13 +1081,14 @@ export class ChatViewProvider
 
     let bubbleText = '';
     let bubbleThinking = '';
-    let bubbleTools: string[] = [];
+    let bubbleTools: ToolActivityItem[] = [];
     let thinkingStartMs: number | null = null;
     let thinkingDurationMs = 0;
 
     try {
-      let maxLoops = 6;
+      let maxLoops = 8;
       let hitLoopLimit = true;
+      let stoppedByRejection = false;
 
       while (maxLoops-- > 0) {
         if (requestId !== this.activeRequestId || controller.signal.aborted) {
@@ -978,26 +1186,52 @@ export class ChatViewProvider
             if (tc.type !== 'function') {
               continue;
             }
-            bubbleTools.push(tc.function.name);
-            this.view?.webview.postMessage({
-              type: 'toolStatus',
-              text: `${tc.function.name}`
-            });
-            const toolOutput = await executeAgentTool(
+
+            const summary = parseToolSummary(
               tc.function.name,
               tc.function.arguments
             );
+            bubbleTools.push(summary);
+            this.view?.webview.postMessage({
+              type: 'toolStatus',
+              toolName: summary.toolName,
+              target: summary.target
+            });
+
+            const toolRes = await executeAgentTool(
+              tc.function.name,
+              tc.function.arguments,
+              {
+                signal: controller.signal,
+                isWriteAllowedInChat: () => this.writeAllowedInChat,
+                isCommandAllowedInChat: () => this.commandAllowedInChat,
+                isCommandAlwaysAllowed: (cmdKey) =>
+                  this.allowedCommands.includes(cmdKey),
+                requestApproval: (req) => this.requestApprovalFromWebview(req)
+              }
+            );
+
             this.conversation.push({
               role: 'tool',
               tool_call_id: tc.id,
-              content: toolOutput
+              content: toolRes.output
             });
+
+            if (toolRes.stopTurn) {
+              stoppedByRejection = true;
+              break;
+            }
           }
 
           if (
             requestId !== this.activeRequestId ||
             controller.signal.aborted
           ) {
+            hitLoopLimit = false;
+            break;
+          }
+
+          if (stoppedByRejection) {
             hitLoopLimit = false;
             break;
           }
@@ -1050,9 +1284,13 @@ export class ChatViewProvider
 
       if (requestId === this.activeRequestId && !controller.signal.aborted) {
         const now = Date.now();
+        const finalMessageText = stoppedByRejection
+          ? bubbleText || '__REJECTED_STOP__'
+          : bubbleText || 'Done.';
+
         this.currentUiMessages.push({
           role: 'assistant',
-          text: bubbleText || 'Done.',
+          text: finalMessageText,
           thinking: bubbleThinking || undefined,
           thinkingDurationMs: thinkingDurationMs || undefined,
           createdAt: now,
@@ -1065,6 +1303,7 @@ export class ChatViewProvider
           type: 'endAssistantStream',
           metrics: turnMetrics,
           thinkingDurationMs: thinkingDurationMs || undefined,
+          stoppedByRejection,
           createdAt: now
         });
       }
@@ -1109,6 +1348,7 @@ export class ChatViewProvider
       if (requestId === this.activeRequestId) {
         this.isGenerating = false;
         this.activeAbortController = undefined;
+        this.rejectPendingApproval();
       }
     }
   }

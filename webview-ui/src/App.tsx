@@ -8,18 +8,21 @@ import { StatsView } from './components/StatsView';
 import { SettingsView } from './components/SettingsView';
 import { ContextView, SYSTEM_PRESETS } from './components/ContextView';
 import {
-  ContextRoleIcon,
   DotsIcon,
   PlusIcon,
-  SearchIcon,
-  SidebarIcon
+  SettingsIcon,
+  SidebarIcon,
+  StatsIcon
 } from './components/Icons';
 import { createTranslator, resolveActiveLocale } from './i18n';
 import type {
   AttachedItem,
+  ChatFolder,
   ModelOption,
   SessionSummary,
   TelemetrySummary,
+  ToolActivityItem,
+  ToolApprovalRequest,
   UiChatMessage
 } from './types';
 import { getVsCodeApi } from './vscodeApi';
@@ -68,19 +71,17 @@ export function App() {
   const [view, setView] = useState<'chat' | 'stats' | 'settings' | 'context'>(
     'chat'
   );
-  const [sidebarState, setSidebarState] = useState<{
-    open: boolean;
-    focusSearch: boolean;
-  }>({ open: false, focusSearch: false });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
   const [customHeaderTitle, setCustomHeaderTitle] = useState<string | null>(
     null
   );
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [folders, setFolders] = useState<ChatFolder[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
 
-  const [systemPrompt, setSystemPrompt] = useState(SYSTEM_PRESETS[0].prompt);
+  const [systemPrompt, setSystemPrompt] = useState(() => t(SYSTEM_PRESETS[0].promptKey));
   const [systemPresetName, setSystemPresetName] = useState(
     SYSTEM_PRESETS[0].defaultName
   );
@@ -89,13 +90,17 @@ export function App() {
   const [streamingBubble, setStreamingBubble] = useState<{
     text: string;
     thinking: string;
-    tools: string[];
+    tools: ToolActivityItem[];
   } | null>(null);
+  const [currentActivity, setCurrentActivity] =
+    useState<ToolActivityItem | null>(null);
+  const [pendingApproval, setPendingApproval] =
+    useState<ToolApprovalRequest | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const streamingRef = useRef<{
     text: string;
     thinking: string;
-    tools: string[];
+    tools: ToolActivityItem[];
   } | null>(null);
 
   const [modelOptions, setModelOptions] = useState<ModelOption[]>([
@@ -124,6 +129,16 @@ export function App() {
     kind: 'none' | 'searching' | 'detected' | 'notFound';
     items?: string[];
   }>({ kind: 'none' });
+
+  // Si cambia el idioma y la conversación usa un preset estándar (no personalizado), traducimos el System Prompt
+  useEffect(() => {
+    const matched = SYSTEM_PRESETS.find(
+      (p) => p.defaultName === systemPresetName
+    );
+    if (matched) {
+      setSystemPrompt(t(matched.promptKey));
+    }
+  }, [t, systemPresetName]);
 
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -187,12 +202,19 @@ export function App() {
           }
           break;
         case 'systemPromptUpdated':
-          if (msg.systemPrompt) setSystemPrompt(String(msg.systemPrompt));
-          if (msg.systemPresetName)
-            setSystemPresetName(String(msg.systemPresetName));
+          if (msg.systemPresetName) {
+            const preset = String(msg.systemPresetName);
+            setSystemPresetName(preset);
+            if (preset === 'Custom' && msg.systemPrompt) {
+              setSystemPrompt(String(msg.systemPrompt));
+            }
+          } else if (msg.systemPrompt) {
+            setSystemPrompt(String(msg.systemPrompt));
+          }
           break;
         case 'sessionsUpdated':
           setSessions(Array.isArray(msg.sessions) ? msg.sessions : []);
+          setFolders(Array.isArray(msg.folders) ? msg.folders : []);
           setActiveSessionId(msg.activeSessionId || null);
           if (msg.activeSessionId && msg.activeTitle) {
             setCustomHeaderTitle(String(msg.activeTitle));
@@ -201,14 +223,17 @@ export function App() {
         case 'conversationLoaded': {
           streamingRef.current = null;
           setStreamingBubble(null);
+          setCurrentActivity(null);
+          setPendingApproval(null);
           setIsStreaming(false);
           setActiveSessionId(msg.sessionId || null);
           setCustomHeaderTitle(msg.title ? String(msg.title) : null);
-          if (msg.systemPrompt) setSystemPrompt(String(msg.systemPrompt));
-          if (msg.systemPresetName) {
-            setSystemPresetName(String(msg.systemPresetName));
-          } else {
-            setSystemPresetName(SYSTEM_PRESETS[0].defaultName);
+          const presetName = msg.systemPresetName
+            ? String(msg.systemPresetName)
+            : SYSTEM_PRESETS[0].defaultName;
+          setSystemPresetName(presetName);
+          if (presetName === 'Custom' && msg.systemPrompt) {
+            setSystemPrompt(String(msg.systemPrompt));
           }
           if (msg.selectedModel) {
             setSelectedModel(msg.selectedModel);
@@ -248,6 +273,7 @@ export function App() {
         case 'startAssistantStream':
           streamingRef.current = { text: '', thinking: '', tools: [] };
           setStreamingBubble({ text: '', thinking: '', tools: [] });
+          setCurrentActivity(null);
           setIsStreaming(true);
           break;
         case 'streamThinkingDelta': {
@@ -262,6 +288,7 @@ export function App() {
           break;
         }
         case 'streamDelta': {
+          setCurrentActivity(null);
           const next = {
             text:
               (streamingRef.current?.text || '') + String(msg.delta || ''),
@@ -273,19 +300,30 @@ export function App() {
           break;
         }
         case 'toolStatus': {
+          const toolItem: ToolActivityItem = {
+            toolName: String(msg.toolName || 'tool'),
+            target: String(msg.target || '')
+          };
+          setCurrentActivity(toolItem);
           const next = {
             text: streamingRef.current?.text || '',
             thinking: streamingRef.current?.thinking || '',
-            tools: [
-              ...(streamingRef.current?.tools || []),
-              String(msg.text || '')
-            ]
+            tools: [...(streamingRef.current?.tools || []), toolItem]
           };
           streamingRef.current = next;
           setStreamingBubble(next);
           break;
         }
+        case 'toolApprovalRequest':
+          if (msg.request) {
+            setPendingApproval(msg.request as ToolApprovalRequest);
+          }
+          break;
+        case 'toolApprovalClear':
+          setPendingApproval(null);
+          break;
         case 'resetAssistantStream': {
+          setCurrentActivity(null);
           const finished = streamingRef.current;
           if (
             finished &&
@@ -307,13 +345,16 @@ export function App() {
           break;
         }
         case 'endAssistantStream': {
+          setCurrentActivity(null);
+          setPendingApproval(null);
           const finished = streamingRef.current;
           streamingRef.current = null;
           setStreamingBubble(null);
           setIsStreaming(false);
           if (finished) {
-            const finalText =
-              finished.text || (finished.tools.length > 0 ? '' : 'Done.');
+            const finalText = msg.stoppedByRejection
+              ? finished.text || '__REJECTED_STOP__'
+              : finished.text || (finished.tools.length > 0 ? '' : 'Done.');
             setMessages((prev) => [
               ...prev,
               {
@@ -330,6 +371,8 @@ export function App() {
           break;
         }
         case 'streamError':
+          setCurrentActivity(null);
+          setPendingApproval(null);
           streamingRef.current = null;
           setStreamingBubble(null);
           setIsStreaming(false);
@@ -348,14 +391,16 @@ export function App() {
           setPrefillSignal({ text: String(msg.text || ''), id: Date.now() });
           break;
         case 'resetUi':
+          setCurrentActivity(null);
+          setPendingApproval(null);
           streamingRef.current = null;
           setStreamingBubble(null);
           setIsStreaming(false);
           setMessages([]);
           setCustomHeaderTitle(null);
-          if (msg.systemPrompt) setSystemPrompt(String(msg.systemPrompt));
-          if (msg.systemPresetName)
+          if (msg.systemPresetName) {
             setSystemPresetName(String(msg.systemPresetName));
+          }
           break;
       }
     };
@@ -367,7 +412,7 @@ export function App() {
 
   const openView = (next: 'chat' | 'stats' | 'settings' | 'context') => {
     setMoreMenuOpen(false);
-    setSidebarState({ open: false, focusSearch: false });
+    setSidebarOpen(false);
     setView(next);
     if (next === 'stats') {
       vscode.postMessage({ type: 'refreshTelemetry' });
@@ -390,45 +435,47 @@ export function App() {
       <div className="app-shell">
         <header className="top-header">
           <div className="header-left">
-            <IconButton
-              label={t('header.conversations')}
-              variant="ghost"
-              size="sm"
-              icon={<SidebarIcon />}
-              onClick={() =>
-                setSidebarState((prev) => ({
-                  open: !prev.open,
-                  focusSearch: false
-                }))
-              }
-            />
-            <IconButton
-              label={t('header.searchConversations')}
-              variant="ghost"
-              size="sm"
-              icon={<SearchIcon />}
-              onClick={() => setSidebarState({ open: true, focusSearch: true })}
-            />
+            <span className="tip-wrap tip-down-left" data-tip={t('header.conversations')}>
+              <IconButton
+                label={t('header.conversations')}
+                variant="ghost"
+                size="sm"
+                icon={<SidebarIcon />}
+                onClick={() => setSidebarOpen((v) => !v)}
+              />
+            </span>
             <span className="header-title">
               {customHeaderTitle || t('header.newConversation')}
             </span>
           </div>
 
           <div className="header-right">
-            <span
-              className={
-                systemPresetName !== 'VS Code Agent' ? 'ctx-active-pill' : ''
-              }
-            >
+            <span className="tip-wrap tip-down-right" data-tip={t('header.newConversation')}>
               <IconButton
-                label={t('header.contextTooltip')}
+                label={t('header.newConversation')}
                 variant="ghost"
                 size="sm"
-                icon={<ContextRoleIcon />}
-                onClick={() => openView('context')}
+                icon={<PlusIcon />}
+                onClick={() => {
+                  setView('chat');
+                  vscode.postMessage({ type: 'clearChat' });
+                }}
               />
             </span>
-            <span data-more-trigger="1">
+            <span className="tip-wrap tip-down-right" data-tip={t('header.statsTooltip')}>
+              <IconButton
+                label={t('header.statsTooltip')}
+                variant="ghost"
+                size="sm"
+                icon={<StatsIcon />}
+                onClick={() => openView(view === 'stats' ? 'chat' : 'stats')}
+              />
+            </span>
+            <span
+              className="tip-wrap tip-down-right"
+              data-tip={t('header.moreOptions')}
+              data-more-trigger="1"
+            >
               <IconButton
                 label={t('header.moreOptions')}
                 variant="ghost"
@@ -437,16 +484,15 @@ export function App() {
                 onClick={() => setMoreMenuOpen((v) => !v)}
               />
             </span>
-            <IconButton
-              label={t('header.newConversation')}
-              variant="ghost"
-              size="sm"
-              icon={<PlusIcon />}
-              onClick={() => {
-                setView('chat');
-                vscode.postMessage({ type: 'clearChat' });
-              }}
-            />
+            <span className="tip-wrap tip-down-right" data-tip={t('header.settingsTooltip')}>
+              <IconButton
+                label={t('header.settingsTooltip')}
+                variant="ghost"
+                size="sm"
+                icon={<SettingsIcon />}
+                onClick={() => openView(view === 'settings' ? 'chat' : 'settings')}
+              />
+            </span>
           </div>
         </header>
 
@@ -457,21 +503,7 @@ export function App() {
               className="menu-item"
               onClick={() => openView('context')}
             >
-              {t('menu.context')}
-            </button>
-            <button
-              type="button"
-              className="menu-item"
-              onClick={() => openView('stats')}
-            >
-              {t('menu.stats')}
-            </button>
-            <button
-              type="button"
-              className="menu-item"
-              onClick={() => openView('settings')}
-            >
-              {t('menu.settings')}
+              {t('menu.role')}
             </button>
             <button
               type="button"
@@ -497,33 +529,51 @@ export function App() {
           </div>
         )}
 
-        {sidebarState.open && (
+        {sidebarOpen && (
           <SidebarDrawer
             t={t}
             sessions={sessions}
+            folders={folders}
             activeSessionId={activeSessionId}
-            shouldFocusSearch={sidebarState.focusSearch}
-            onClose={() =>
-              setSidebarState({ open: false, focusSearch: false })
-            }
+            onClose={() => setSidebarOpen(false)}
             onNewChat={() => {
-              setSidebarState({ open: false, focusSearch: false });
+              setSidebarOpen(false);
               setView('chat');
               vscode.postMessage({ type: 'clearChat' });
             }}
             onSelectSession={(id) => {
-              setSidebarState({ open: false, focusSearch: false });
+              setSidebarOpen(false);
               setView('chat');
               vscode.postMessage({ type: 'loadSession', sessionId: id });
             }}
-            onRenameSession={(id) =>
-              vscode.postMessage({ type: 'renameSession', sessionId: id })
+            onRenameSession={(id, title) =>
+              vscode.postMessage({ type: 'renameSession', sessionId: id, title })
             }
             onDeleteSession={(id) =>
               vscode.postMessage({ type: 'deleteSession', sessionId: id })
             }
-            onOpenStats={() => openView('stats')}
-            onOpenSettings={() => openView('settings')}
+            onTogglePinSession={(id) =>
+              vscode.postMessage({ type: 'togglePinSession', sessionId: id })
+            }
+            onMoveSessionToFolder={(sessionId, folderId) =>
+              vscode.postMessage({
+                type: 'moveSessionToFolder',
+                sessionId,
+                folderId
+              })
+            }
+            onCreateFolder={(name) =>
+              vscode.postMessage({ type: 'createFolder', name })
+            }
+            onRenameFolder={(folderId, name) =>
+              vscode.postMessage({ type: 'renameFolder', folderId, name })
+            }
+            onDeleteFolder={(folderId) =>
+              vscode.postMessage({ type: 'deleteFolder', folderId })
+            }
+            onToggleFolderCollapse={(folderId) =>
+              vscode.postMessage({ type: 'toggleFolderCollapse', folderId })
+            }
           />
         )}
 
@@ -532,6 +582,8 @@ export function App() {
             t={t}
             messages={messages}
             streamingBubble={streamingBubble}
+            currentActivity={currentActivity}
+            pendingApproval={pendingApproval}
             isStreaming={isStreaming}
             modelOptions={modelOptions}
             selectedModel={selectedModel}
@@ -541,6 +593,15 @@ export function App() {
             onChangeModel={(model) => {
               setSelectedModel(model);
               vscode.postMessage({ type: 'changeModel', model });
+            }}
+            onSelectPreset={(prompt, presetName) => {
+              setSystemPrompt(prompt);
+              setSystemPresetName(presetName);
+              vscode.postMessage({
+                type: 'updateSystemPrompt',
+                systemPrompt: prompt,
+                presetName
+              });
             }}
             onOpenContext={() => openView('context')}
             onPickAttachments={() =>
@@ -560,6 +621,14 @@ export function App() {
               });
             }}
             onCancel={() => vscode.postMessage({ type: 'cancelGeneration' })}
+            onResolveApproval={(id, action, reason) =>
+              vscode.postMessage({
+                type: 'toolApprovalResponse',
+                id,
+                action,
+                reason
+              })
+            }
             onCodeAction={(act, code) => {
               if (act === 'insert')
                 vscode.postMessage({ type: 'insertCode', code });

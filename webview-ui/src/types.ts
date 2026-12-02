@@ -39,6 +39,22 @@ export interface AttachedItem {
   dataUrl?: string;
 }
 
+export interface ToolActivityItem {
+  toolName: string;
+  target: string;
+}
+
+export interface ToolApprovalRequest {
+  id: string;
+  toolName: 'read_file' | 'write_file' | 'run_command';
+  title: string;
+  detail: string;
+  commandKey?: string;
+  allowChatOption: boolean;
+  allowAlwaysCommandOption: boolean;
+  isDestructiveCommand?: boolean;
+}
+
 export interface UiChatMessage {
   role: 'user' | 'assistant';
   text: string;
@@ -47,14 +63,23 @@ export interface UiChatMessage {
   createdAt?: number;
   withContext?: boolean;
   attachmentNames?: string[];
-  tools?: string[];
+  tools?: Array<ToolActivityItem | string>;
   metrics?: TurnMetrics;
   isError?: boolean;
+}
+
+export interface ChatFolder {
+  id: string;
+  name: string;
+  isCollapsed?: boolean;
+  createdAt: number;
 }
 
 export interface SessionSummary {
   id: string;
   title: string;
+  isPinned?: boolean;
+  folderId?: string | null;
   systemPresetName?: string;
   updatedAt: number;
   model: string;

@@ -63,6 +63,15 @@ export function ArrowRightIcon() {
   );
 }
 
+export function ArrowDownIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 5v14" />
+      <path d="m19 12-7 7-7-7" />
+    </svg>
+  );
+}
+
 export function StopIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
@@ -89,12 +98,75 @@ export function RefreshIcon() {
   );
 }
 
-export function ContextRoleIcon() {
+export function StatsIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-      <path d="M19 3v4" />
-      <path d="M21 5h-4" />
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 3v18h18" />
+      <path d="M18 17V9" />
+      <path d="M13 17V5" />
+      <path d="M8 17v-3" />
+    </svg>
+  );
+}
+
+export function SettingsIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+export function FolderIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+    </svg>
+  );
+}
+
+export function FolderPlusIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 10v6" />
+      <path d="M9 13h6" />
+      <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+    </svg>
+  );
+}
+
+export function PinIcon({ filled = false }: { filled?: boolean }) {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 17v5" />
+      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+    </svg>
+  );
+}
+
+export function EditIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+    </svg>
+  );
+}
+
+export function TrashIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 6h18" />
+      <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+      <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+    </svg>
+  );
+}
+
+export function CheckIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M20 6 9 17l-5-5" />
     </svg>
   );
 }
@@ -108,14 +180,12 @@ export function ModelLogo({
 }) {
   switch (family) {
     case 'google':
-      // Estrella Gemini
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="#60a5fa">
           <path d="M12 2c.7 4.6 2.6 7.4 7.5 9.5l2.5.5-2.5.5C14.6 14.6 12.7 17.4 12 22c-.7-4.6-2.6-7.4-7.5-9.5L2 12l2.5-.5C9.4 9.4 11.3 6.6 12 2Z" />
         </svg>
       );
     case 'qwen':
-      // Hexágono / prisma Qwen
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#818cf8" strokeWidth="2.1" strokeLinejoin="round">
           <polygon points="12 2 20.5 7 20.5 17 12 22 3.5 17 3.5 7" />
@@ -123,7 +193,6 @@ export function ModelLogo({
         </svg>
       );
     case 'anthropic':
-      // Destello Claude
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#e08b67" strokeWidth="2.1" strokeLinecap="round">
           <path d="M12 3v18" />
@@ -132,7 +201,6 @@ export function ModelLogo({
         </svg>
       );
     case 'openai':
-      // Nodo hexagonal OpenAI
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#34d399" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <circle cx="12" cy="12" r="9" />
@@ -140,7 +208,6 @@ export function ModelLogo({
         </svg>
       );
     case 'deepseek':
-      // Onda DeepSeek
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#60a5fa" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
           <path d="M3 14c3-5 6-5 9 0s6 5 9 0" />
@@ -148,14 +215,12 @@ export function ModelLogo({
         </svg>
       );
     case 'meta':
-      // Infinito Meta / Llama
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#38bdf8" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
           <path d="M18.18 8c-2.36 0-4.18 2.13-6.18 4-2-1.87-3.82-4-6.18-4A3.82 3.82 0 0 0 2 11.82 3.82 3.82 0 0 0 5.82 16c2.36 0 4.18-2.13 6.18-4 2 1.87 3.82 4 6.18 4A3.82 3.82 0 0 0 22 11.82 3.82 3.82 0 0 0 18.18 8Z" />
         </svg>
       );
     case 'mistral':
-      // Bloques M Mistral
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="#fb923c">
           <rect x="3" y="4" width="4" height="4" />
@@ -166,7 +231,6 @@ export function ModelLogo({
         </svg>
       );
     case 'zhipu':
-      // Diamante GLM
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#22d3ee" strokeWidth="2.1" strokeLinejoin="round">
           <path d="M12 3 21 12 12 21 3 12Z" />
@@ -174,7 +238,6 @@ export function ModelLogo({
         </svg>
       );
     case 'xai':
-      // Marca X / Grok
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
           <path d="M4 4l16 16" />
@@ -182,7 +245,6 @@ export function ModelLogo({
         </svg>
       );
     case 'cohere':
-      // Cápsulas Cohere
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="#2dd4bf">
           <circle cx="9" cy="9" r="4" />
@@ -190,7 +252,6 @@ export function ModelLogo({
         </svg>
       );
     case 'fusion':
-      // Fusión multi-modelo
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#c084fc" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <circle cx="9" cy="12" r="5" />
@@ -198,7 +259,6 @@ export function ModelLogo({
         </svg>
       );
     case 'auto':
-      // Enrutamiento dinámico
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#60a5fa" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />

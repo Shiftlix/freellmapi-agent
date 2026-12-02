@@ -10,7 +10,7 @@
   "Delete conversation \"{0}\"?": "¿Eliminar la conversación \"{0}\"?",
   "This action cannot be undone.": "Esta acción no se puede deshacer.",
   "Delete": "Eliminar",
-  "Conversation context updated: {0}": "Contexto de conversación actualizado: {0}",
+  "Role updated: {0}": "Rol actualizado: {0}",
   "Attach to chat": "Adjuntar al chat",
   "\"{0}\" exceeds 4 MB and was not attached.": "\"{0}\" supera los 4 MB y no se adjuntó.",
   "\"{0}\" exceeds 512 KB and will be truncated when sent.": "\"{0}\" supera los 512 KB y se truncará al enviarse.",
