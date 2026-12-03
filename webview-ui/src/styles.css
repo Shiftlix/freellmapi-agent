@@ -1642,3 +1642,105 @@ pre.code-block {
   background: rgba(239, 68, 68, 0.1);
   border: 1px solid rgba(239, 68, 68, 0.25);
 }
+
+/* Ajustes compactos y consistencia del Sidebar */
+.sidebar-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.sidebar-top-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.24);
+  background: rgba(128, 128, 128, 0.12);
+  color: var(--vscode-foreground);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease;
+}
+
+.sidebar-top-btn:hover {
+  background: rgba(128, 128, 128, 0.22);
+}
+
+.sidebar-top-btn.is-new-chat {
+  flex: 1.5;
+  background: rgba(128, 128, 128, 0.18);
+}
+
+.sidebar-top-btn.is-new-folder {
+  flex: 0.9;
+}
+
+.sidebar-list {
+  padding: 6px;
+  gap: 1px;
+}
+
+.sidebar-section {
+  gap: 1px;
+  margin-bottom: 4px;
+}
+
+.sidebar-section-label {
+  padding: 2px 6px;
+}
+
+.sidebar-divider {
+  height: 1px;
+  background: rgba(128, 128, 128, 0.2);
+  margin: 4px 4px 6px;
+  flex-shrink: 0;
+}
+
+.folder-block {
+  gap: 1px;
+  margin-bottom: 1px;
+}
+
+.folder-header {
+  padding: 4px 6px;
+}
+
+.folder-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.7;
+  transition: transform 0.15s ease;
+  transform: rotate(0deg);
+}
+
+.folder-chevron.is-expanded {
+  transform: rotate(90deg);
+}
+
+.folder-children {
+  padding-left: 10px;
+  gap: 1px;
+}
+
+.folder-empty-drop {
+  padding: 2px 8px 4px;
+  font-size: 10px;
+}
+
+.session-item {
+  padding: 4px 6px 4px 8px;
+}
+
+.session-sub {
+  font-size: 9.5px;
+  margin-top: 1px;
+}

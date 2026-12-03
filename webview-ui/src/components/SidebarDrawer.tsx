@@ -1,5 +1,4 @@
 import { useEffect, useState, type DragEvent } from 'react';
-import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import type { TranslateFn } from '../i18n';
@@ -7,11 +6,13 @@ import type { ChatFolder, SessionSummary } from '../types';
 import { formatRelativeTime } from '../utils/markdown';
 import {
   CheckIcon,
+  ChevronRightIcon,
   CloseIcon,
   EditIcon,
   FolderIcon,
   FolderPlusIcon,
   PinIcon,
+  PlusIcon,
   TrashIcon
 } from './Icons';
 
@@ -69,7 +70,6 @@ export function SidebarDrawer({
   const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
   const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
 
-  // Cerrar con ESC (primero cancela ediciones inline si hay alguna activa)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -326,17 +326,17 @@ export function SidebarDrawer({
           />
 
           <div className="sidebar-actions-row">
-            <div style={{ flex: 1 }}>
-              <Button
-                label={t('sidebar.newChat')}
-                variant="secondary"
-                size="sm"
-                onClick={onNewChat}
-              />
-            </div>
             <button
               type="button"
-              className="sidebar-folder-create-btn"
+              className="sidebar-top-btn is-new-chat"
+              onClick={onNewChat}
+            >
+              <PlusIcon />
+              <span>{t('sidebar.newChat')}</span>
+            </button>
+            <button
+              type="button"
+              className="sidebar-top-btn is-new-folder"
               onClick={() => {
                 setCreatingFolder(true);
                 setNewFolderName('');
@@ -389,7 +389,6 @@ export function SidebarDrawer({
         </div>
 
         <div className="sidebar-list">
-          {/* 1. Chats fijados arriba de todo */}
           {pinnedSessions.length > 0 && (
             <div className="sidebar-section">
               <div className="sidebar-section-label">
@@ -399,7 +398,6 @@ export function SidebarDrawer({
             </div>
           )}
 
-          {/* 2. Carpetas de proyectos (Drag & Drop) */}
           {folders.map((folder) => {
             const folderSessions = unpinnedSessions.filter(
               (s) => s.folderId === folder.id
@@ -505,10 +503,10 @@ export function SidebarDrawer({
                       <div className="folder-title-left">
                         <span
                           className={`folder-chevron ${
-                            folder.isCollapsed ? 'is-collapsed' : ''
+                            folder.isCollapsed ? '' : 'is-expanded'
                           }`}
                         >
-                          ▾
+                          <ChevronRightIcon />
                         </span>
                         <FolderIcon />
                         <span className="folder-name">{folder.name}</span>
@@ -563,7 +561,8 @@ export function SidebarDrawer({
             );
           })}
 
-          {/* 3. Chats sin carpeta (también permite soltar para sacar de carpeta) */}
+          {folders.length > 0 && <div className="sidebar-divider" />}
+
           <div
             className={`sidebar-section ${
               dragOverTarget === '__unfiled__' ? 'is-drop-target' : ''
