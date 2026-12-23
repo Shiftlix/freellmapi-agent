@@ -4,6 +4,31 @@
   "description": "%description%",
   "version": "1.0.0",
   "publisher": "shiftlix",
+  "author": {
+    "name": "Shiftlix Labs",
+    "url": "https://github.com/Shiftlix"
+  },
+  "icon": "media/store-icon.png",
+  "galleryBanner": {
+    "color": "#090D16",
+    "theme": "dark"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Shiftlix/freellmapi-agent#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Shiftlix/freellmapi-agent.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Shiftlix/freellmapi-agent/issues"
+  },
+  "keywords": [
+    "ai",
+    "agent",
+    "freellmapi",
+    "chat",
+    "llm"
+  ],
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -20,7 +45,7 @@
         {
           "id": "freellmapi-sidebar",
           "title": "%viewsContainer.title%",
-          "icon": "media/icon.svg"
+          "icon": "media/ide-icon.svg"
         }
       ]
     },
@@ -30,7 +55,7 @@
           "type": "webview",
           "id": "freellmapi.chatView",
           "name": "%view.chat.name%",
-          "icon": "media/icon.svg"
+          "icon": "media/ide-icon.svg"
         }
       ]
     },

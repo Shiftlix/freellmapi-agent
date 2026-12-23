@@ -8,3 +8,4 @@ out/**
 tsconfig.json
 **/*.map
 **/*.ts
+media/store-icon.svg

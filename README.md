@@ -1,6 +1,6 @@
 # FreeLLMAPI Agent for VS Code
 
-An agentic AI coding assistant for Visual Studio Code powered by [FreeLLMAPI](https://github.com/FreeLLMAPI), featuring smart model routing, multi-provider failover, live workspace tools, per-conversation roles, and real-time token analytics.
+An agentic AI coding assistant for Visual Studio Code powered by [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi), (Community VS Code extension compatible with FreeLLMAPI) featuring smart model routing, multi-provider failover, live workspace tools, per-conversation roles, and real-time token analytics.
 
 ## Features
 
