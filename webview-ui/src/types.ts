@@ -46,10 +46,18 @@ export interface ToolActivityItem {
 
 export interface ToolApprovalRequest {
   id: string;
-  toolName: 'read_file' | 'write_file' | 'run_command';
+  toolName:
+    | 'read_file'
+    | 'write_file'
+    | 'edit_file'
+    | 'delete_file'
+    | 'move_file'
+    | 'run_command'
+    | 'fetch_url';
   title: string;
   detail: string;
   commandKey?: string;
+  hasDiff?: boolean;
   allowChatOption: boolean;
   allowAlwaysCommandOption: boolean;
   isDestructiveCommand?: boolean;

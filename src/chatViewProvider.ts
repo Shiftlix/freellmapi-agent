@@ -20,6 +20,8 @@ import {
   type ToolApprovalRequest
 } from './agentTools';
 
+export const DIFF_SCHEME = 'freellmapi-diff';
+
 const STORAGE_KEY_USAGE = 'freellmapi.usageHistory.v1';
 const STORAGE_KEY_SESSIONS = 'freellmapi.chatSessions.v1';
 const STORAGE_KEY_FOLDERS = 'freellmapi.chatFolders.v1';
@@ -31,7 +33,7 @@ const MAX_SAVED_SESSIONS = 40;
 
 const DEFAULT_SYSTEM_PRESET = 'General';
 const DEFAULT_SYSTEM_PROMPT =
-  'You are a helpful coding assistant. Always reply in the same language the user writes in. Be clear and concise. When you need to inspect or modify the project, use the available workspace tools.';
+  'You are a helpful coding assistant. Always reply in the same language the user writes in. Be clear and concise. When inspecting or modifying the project, use search_files, get_symbols, get_diagnostics, and read_file with line ranges. Prefer edit_file over write_file or shell/python scripts when modifying existing files.';
 
 interface TurnMetrics {
   resolvedModel: string;
@@ -100,6 +102,12 @@ interface SessionSummary {
   messageCount: number;
 }
 
+interface DiffPreviewEntry {
+  relativePath: string;
+  originalUri: vscode.Uri | null;
+  proposedContent: string;
+}
+
 const EMPTY_BUDGET: ServerBudgetSnapshot = {
   available: false,
   source: 'none',
@@ -117,6 +125,19 @@ export class ChatViewProvider
   implements vscode.WebviewViewProvider, vscode.Disposable
 {
   public static readonly viewType = 'freellmapi.chatView';
+
+  private readonly diffEmitter = new vscode.EventEmitter<vscode.Uri>();
+  private readonly diffPreviews = new Map<string, DiffPreviewEntry>();
+
+  public readonly diffContentProvider: vscode.TextDocumentContentProvider = {
+    onDidChange: this.diffEmitter.event,
+    provideTextDocumentContent: (uri: vscode.Uri): string => {
+      if (uri.query === 'empty') {
+        return '';
+      }
+      return this.diffPreviews.get(uri.query)?.proposedContent ?? '';
+    }
+  };
 
   private view?: vscode.WebviewView;
   private webviewReady = false;
@@ -155,22 +176,10 @@ export class ChatViewProvider
   ) {
     const cfg = vscode.workspace.getConfiguration('freellmapi');
     this.selectedModel = cfg.get<string>('defaultMode') || 'auto';
-    this.usageHistory = this.globalState.get<UsageRecord[]>(
-      STORAGE_KEY_USAGE,
-      []
-    );
-    this.savedSessions = this.globalState.get<SavedConversation[]>(
-      STORAGE_KEY_SESSIONS,
-      []
-    );
-    this.chatFolders = this.globalState.get<ChatFolder[]>(
-      STORAGE_KEY_FOLDERS,
-      []
-    );
-    this.allowedCommands = this.globalState.get<string[]>(
-      STORAGE_KEY_ALLOWED_CMDS,
-      []
-    );
+    this.usageHistory = this.globalState.get<UsageRecord[]>(STORAGE_KEY_USAGE, []);
+    this.savedSessions = this.globalState.get<SavedConversation[]>(STORAGE_KEY_SESSIONS, []);
+    this.chatFolders = this.globalState.get<ChatFolder[]>(STORAGE_KEY_FOLDERS, []);
+    this.allowedCommands = this.globalState.get<string[]>(STORAGE_KEY_ALLOWED_CMDS, []);
   }
 
   public dispose(): void {
@@ -178,15 +187,46 @@ export class ChatViewProvider
     this.activeAbortController?.abort();
     this.activeAbortController = undefined;
     this.isGenerating = false;
+    this.diffPreviews.clear();
+    this.diffEmitter.dispose();
   }
 
   private rejectPendingApproval(reason?: string): void {
     if (this.pendingApproval) {
       const pending = this.pendingApproval;
       this.pendingApproval = undefined;
+      this.diffPreviews.delete(pending.id);
       pending.resolve({ action: 'reject', reason });
       this.view?.webview.postMessage({ type: 'toolApprovalClear' });
     }
+  }
+
+  private async openDiffPreview(approvalId: string): Promise<void> {
+    const preview = this.diffPreviews.get(approvalId);
+    if (!preview) {
+      return;
+    }
+
+    const safePath = preview.relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+    const rightUri = vscode.Uri.from({
+      scheme: DIFF_SCHEME,
+      path: `/${safePath}`,
+      query: approvalId
+    });
+    const leftUri =
+      preview.originalUri ??
+      vscode.Uri.from({
+        scheme: DIFF_SCHEME,
+        path: `/${safePath}`,
+        query: 'empty'
+      });
+
+    await vscode.commands.executeCommand(
+      'vscode.diff',
+      leftUri,
+      rightUri,
+      `${preview.relativePath} (Proposed Edit)`
+    );
   }
 
   public resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -195,9 +235,7 @@ export class ChatViewProvider
 
     webviewView.webview.options = {
       enableScripts: true,
-      localResourceRoots: [
-        vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview')
-      ]
+      localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview')]
     };
 
     webviewView.webview.html = this.getHtml(webviewView.webview);
@@ -216,10 +254,7 @@ export class ChatViewProvider
           this.webviewReady = true;
           await this.syncInitialState();
           if (this.pendingPrefill) {
-            this.view?.webview.postMessage({
-              type: 'prefillPrompt',
-              text: this.pendingPrefill
-            });
+            this.view?.webview.postMessage({ type: 'prefillPrompt', text: this.pendingPrefill });
             this.pendingPrefill = undefined;
           }
           break;
@@ -228,27 +263,18 @@ export class ChatViewProvider
           break;
         case 'saveConfig': {
           const cfg = vscode.workspace.getConfiguration('freellmapi');
-          const nextBaseUrl =
-            String(msg.baseUrl || '').trim() || 'http://127.0.0.1:31415/v1';
+          const nextBaseUrl = String(msg.baseUrl || '').trim() || 'http://127.0.0.1:31415/v1';
           const nextApiKey = String(msg.apiKey || '').trim();
           const nextDashToken = String(msg.dashboardToken || '').trim();
           const nextLanguage = String(msg.language || 'auto').trim() || 'auto';
+          const rawIters = Number(msg.maxToolIterations);
+          const nextMaxIters = Number.isFinite(rawIters)
+            ? Math.min(100, Math.max(4, Math.round(rawIters)))
+            : 25;
 
-          await cfg.update(
-            'baseUrl',
-            nextBaseUrl,
-            vscode.ConfigurationTarget.Global
-          );
-          await cfg.update(
-            'language',
-            nextLanguage,
-            vscode.ConfigurationTarget.Global
-          );
-          await cfg.update(
-            'maxToolIterations',
-            Number(msg.maxToolIterations) || 25,
-            vscode.ConfigurationTarget.Global
-          );
+          await cfg.update('baseUrl', nextBaseUrl, vscode.ConfigurationTarget.Global);
+          await cfg.update('language', nextLanguage, vscode.ConfigurationTarget.Global);
+          await cfg.update('maxToolIterations', nextMaxIters, vscode.ConfigurationTarget.Global);
           if (nextApiKey) {
             await this.secrets.store(SECRET_KEY_API, nextApiKey);
           } else {
@@ -260,11 +286,7 @@ export class ChatViewProvider
             await this.secrets.delete(SECRET_KEY_DASHBOARD);
           }
           if (cfg.get<string>('apiKey')) {
-            await cfg.update(
-              'apiKey',
-              undefined,
-              vscode.ConfigurationTarget.Global
-            );
+            await cfg.update('apiKey', undefined, vscode.ConfigurationTarget.Global);
           }
 
           await this.pushConfig();
@@ -277,10 +299,7 @@ export class ChatViewProvider
         }
         case 'autoDetectConfig': {
           const found = await FreeLLMClient.autoDetectConfig();
-          this.view?.webview.postMessage({
-            type: 'configDetected',
-            ...found
-          });
+          this.view?.webview.postMessage({ type: 'configDetected', ...found });
           break;
         }
         case 'changeModel':
@@ -305,6 +324,9 @@ export class ChatViewProvider
         case 'cancelGeneration':
           this.cancelGeneration();
           break;
+        case 'previewToolDiff':
+          await this.openDiffPreview(String(msg.id || ''));
+          break;
         case 'toolApprovalResponse':
           await this.handleToolApprovalResponse(msg);
           break;
@@ -316,10 +338,7 @@ export class ChatViewProvider
           break;
         case 'copyCode':
           await vscode.env.clipboard.writeText(String(msg.code || ''));
-          vscode.window.setStatusBarMessage(
-            vscode.l10n.t('Copied to clipboard'),
-            2000
-          );
+          vscode.window.setStatusBarMessage(vscode.l10n.t('Copied to clipboard'), 2000);
           break;
         case 'clearChat':
           this.clearConversation();
@@ -328,10 +347,7 @@ export class ChatViewProvider
           this.loadConversation(String(msg.sessionId || ''));
           break;
         case 'renameSession':
-          await this.renameConversationInline(
-            String(msg.sessionId || ''),
-            String(msg.title || '')
-          );
+          await this.renameConversationInline(String(msg.sessionId || ''), String(msg.title || ''));
           break;
         case 'deleteSession':
           await this.deleteConversationInline(String(msg.sessionId || ''));
@@ -349,10 +365,7 @@ export class ChatViewProvider
           await this.createFolder(String(msg.name || ''));
           break;
         case 'renameFolder':
-          await this.renameFolder(
-            String(msg.folderId || ''),
-            String(msg.name || '')
-          );
+          await this.renameFolder(String(msg.folderId || ''), String(msg.name || ''));
           break;
         case 'deleteFolder':
           await this.deleteFolder(String(msg.folderId || ''));
@@ -386,6 +399,7 @@ export class ChatViewProvider
 
     const pending = this.pendingApproval;
     this.pendingApproval = undefined;
+    this.diffPreviews.delete(pending.id);
     this.view?.webview.postMessage({ type: 'toolApprovalClear' });
 
     const action = String(msg.action || 'reject');
@@ -394,7 +408,10 @@ export class ChatViewProvider
       return;
     }
     if (action === 'allowChat') {
-      if (pending.request.toolName === 'write_file') {
+      if (
+        pending.request.toolName === 'write_file' ||
+        pending.request.toolName === 'edit_file'
+      ) {
         this.writeAllowedInChat = true;
       } else if (pending.request.toolName === 'run_command') {
         this.commandAllowedInChat = true;
@@ -406,10 +423,7 @@ export class ChatViewProvider
       const cmdKey = pending.request.commandKey;
       if (!this.allowedCommands.includes(cmdKey)) {
         this.allowedCommands = [...this.allowedCommands, cmdKey];
-        await this.globalState.update(
-          STORAGE_KEY_ALLOWED_CMDS,
-          this.allowedCommands
-        );
+        await this.globalState.update(STORAGE_KEY_ALLOWED_CMDS, this.allowedCommands);
       }
       pending.resolve({ action: 'allowAlwaysCommand', commandKey: cmdKey });
       return;
@@ -422,14 +436,9 @@ export class ChatViewProvider
   }
 
   public async focusWithPrompt(prefillText: string): Promise<void> {
-    await vscode.commands.executeCommand(
-      'workbench.view.extension.freellmapi-sidebar'
-    );
+    await vscode.commands.executeCommand('workbench.view.extension.freellmapi-sidebar');
     if (this.view && this.webviewReady) {
-      this.view.webview.postMessage({
-        type: 'prefillPrompt',
-        text: prefillText
-      });
+      this.view.webview.postMessage({ type: 'prefillPrompt', text: prefillText });
     } else {
       this.pendingPrefill = prefillText;
     }
@@ -476,10 +485,7 @@ export class ChatViewProvider
     this.pushTelemetry();
   }
 
-  private async updateCurrentSystemPrompt(
-    promptText: string,
-    presetName: string
-  ): Promise<void> {
+  private async updateCurrentSystemPrompt(promptText: string, presetName: string): Promise<void> {
     const nextPrompt = promptText.trim() || DEFAULT_SYSTEM_PROMPT;
     const nextPreset = presetName.trim() || DEFAULT_SYSTEM_PRESET;
 
@@ -518,8 +524,7 @@ export class ChatViewProvider
     this.commandAllowedInChat = false;
     this.currentSessionId = found.id;
     this.currentSystemPrompt = found.systemPrompt || DEFAULT_SYSTEM_PROMPT;
-    this.currentSystemPresetName =
-      found.systemPresetName || DEFAULT_SYSTEM_PRESET;
+    this.currentSystemPresetName = found.systemPresetName || DEFAULT_SYSTEM_PRESET;
 
     const restored =
       Array.isArray(found.messages) && found.messages.length > 0
@@ -553,16 +558,12 @@ export class ChatViewProvider
     this.pushSessions();
   }
 
-  private async renameConversationInline(
-    sessionId: string,
-    newTitle: string
-  ): Promise<void> {
+  private async renameConversationInline(sessionId: string, newTitle: string): Promise<void> {
     const found = this.savedSessions.find((s) => s.id === sessionId);
     const cleaned = newTitle.trim();
     if (!found || !cleaned) {
       return;
     }
-
     found.title = cleaned;
     found.hasCustomTitle = true;
     await this.globalState.update(STORAGE_KEY_SESSIONS, this.savedSessions);
@@ -574,10 +575,8 @@ export class ChatViewProvider
     if (!found) {
       return;
     }
-
     this.savedSessions = this.savedSessions.filter((s) => s.id !== sessionId);
     await this.globalState.update(STORAGE_KEY_SESSIONS, this.savedSessions);
-
     if (this.currentSessionId === sessionId) {
       this.clearConversation();
     } else {
@@ -595,10 +594,7 @@ export class ChatViewProvider
     this.pushSessions();
   }
 
-  private async moveSessionToFolder(
-    sessionId: string,
-    folderId: string | null
-  ): Promise<void> {
+  private async moveSessionToFolder(sessionId: string, folderId: string | null): Promise<void> {
     const found = this.savedSessions.find((s) => s.id === sessionId);
     if (!found) {
       return;
@@ -668,9 +664,7 @@ export class ChatViewProvider
     return msgs.map((m) => {
       if (m.role === 'user' && Array.isArray(m.content)) {
         const sanitizedParts = m.content.map((part) =>
-          part.type === 'image_url'
-            ? { type: 'text' as const, text: '[Image attached]' }
-            : part
+          part.type === 'image_url' ? { type: 'text' as const, text: '[Image attached]' } : part
         );
         return { ...m, content: sanitizedParts };
       }
@@ -682,22 +676,16 @@ export class ChatViewProvider
     if (this.currentUiMessages.length === 0) {
       return;
     }
-
     if (!this.currentSessionId) {
       this.currentSessionId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     }
-
-    const existing = this.savedSessions.find(
-      (s) => s.id === this.currentSessionId
-    );
+    const existing = this.savedSessions.find((s) => s.id === this.currentSessionId);
     let title = existing?.title || '';
     const hasCustomTitle = Boolean(existing?.hasCustomTitle);
 
     if (!hasCustomTitle || !title) {
       const firstUser = this.currentUiMessages.find((m) => m.role === 'user');
-      const rawTitle = (firstUser?.text || 'New conversation')
-        .replace(/\s+/g, ' ')
-        .trim();
+      const rawTitle = (firstUser?.text || 'New conversation').replace(/\s+/g, ' ').trim();
       title = rawTitle.length > 44 ? `${rawTitle.slice(0, 44)}...` : rawTitle;
     }
 
@@ -715,19 +703,16 @@ export class ChatViewProvider
       uiMessages: this.currentUiMessages.slice(-80)
     };
 
-    this.savedSessions = [
-      entry,
-      ...this.savedSessions.filter((s) => s.id !== entry.id)
-    ].slice(0, MAX_SAVED_SESSIONS);
-
+    this.savedSessions = [entry, ...this.savedSessions.filter((s) => s.id !== entry.id)].slice(
+      0,
+      MAX_SAVED_SESSIONS
+    );
     await this.globalState.update(STORAGE_KEY_SESSIONS, this.savedSessions);
     this.pushSessions();
   }
 
   private pushSessions(): void {
-    const active = this.savedSessions.find(
-      (s) => s.id === this.currentSessionId
-    );
+    const active = this.savedSessions.find((s) => s.id === this.currentSessionId);
     const summaries: SessionSummary[] = this.savedSessions.map((s) => ({
       id: s.id,
       title: s.title,
@@ -792,10 +777,7 @@ export class ChatViewProvider
         } else {
           if (bytes.byteLength > 512 * 1024) {
             vscode.window.showWarningMessage(
-              vscode.l10n.t(
-                '"{0}" exceeds 512 KB and will be truncated when sent.',
-                name
-              )
+              vscode.l10n.t('"{0}" exceeds 512 KB and will be truncated when sent.', name)
             );
           }
           const text = Buffer.from(bytes).toString('utf8').slice(0, 20000);
@@ -808,9 +790,7 @@ export class ChatViewProvider
         }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        vscode.window.showErrorMessage(
-          vscode.l10n.t('Could not read file: {0}', msg)
-        );
+        vscode.window.showErrorMessage(vscode.l10n.t('Could not read file: {0}', msg));
       }
     }
 
@@ -839,8 +819,7 @@ export class ChatViewProvider
 
   private async getClient(): Promise<FreeLLMClient> {
     const cfg = vscode.workspace.getConfiguration('freellmapi');
-    const baseUrl =
-      cfg.get<string>('baseUrl') || 'http://127.0.0.1:31415/v1';
+    const baseUrl = cfg.get<string>('baseUrl') || 'http://127.0.0.1:31415/v1';
     const [apiKey, dashboardToken] = await Promise.all([
       this.getApiKey(),
       this.getDashboardToken()
@@ -881,9 +860,7 @@ export class ChatViewProvider
       systemPresetName: this.currentSystemPresetName
     });
     if (this.currentUiMessages.length > 0) {
-      const active = this.savedSessions.find(
-        (s) => s.id === this.currentSessionId
-      );
+      const active = this.savedSessions.find((s) => s.id === this.currentSessionId);
       this.view?.webview.postMessage({
         type: 'conversationLoaded',
         sessionId: this.currentSessionId,
@@ -931,12 +908,10 @@ export class ChatViewProvider
       totalPromptTokens += item.promptTokens;
       totalCompletionTokens += item.completionTokens;
       totalUsedTokens += item.totalTokens;
-      byModel[item.resolvedModel] =
-        (byModel[item.resolvedModel] || 0) + item.totalTokens;
+      byModel[item.resolvedModel] = (byModel[item.resolvedModel] || 0) + item.totalTokens;
     }
 
     const last = this.usageHistory[this.usageHistory.length - 1];
-
     return {
       totalPromptTokens,
       totalCompletionTokens,
@@ -950,10 +925,7 @@ export class ChatViewProvider
   }
 
   private pushTelemetry(): void {
-    this.view?.webview.postMessage({
-      type: 'telemetryUpdate',
-      telemetry: this.buildTelemetry()
-    });
+    this.view?.webview.postMessage({ type: 'telemetryUpdate', telemetry: this.buildTelemetry() });
   }
 
   private getEditorContextSnippet(): string {
@@ -964,32 +936,20 @@ export class ChatViewProvider
     const relPath = vscode.workspace.asRelativePath(editor.document.uri);
     const selection = editor.document.getText(editor.selection);
     if (selection.trim().length > 0) {
-      const capped = selection.slice(0, 8000);
-      return `\n\n[Active Context - ${relPath} (selection)]\n\`\`\`\n${capped}\n\`\`\``;
+      return `\n\n[Active Context - ${relPath} (selection)]\n\`\`\`\n${selection.slice(0, 8000)}\n\`\`\``;
     }
-
     const activeLine = editor.selection.active.line;
     const startLine = Math.max(0, activeLine - 60);
     const endLine = Math.min(editor.document.lineCount - 1, activeLine + 60);
-    const range = new vscode.Range(
-      startLine,
-      0,
-      endLine,
-      editor.document.lineAt(endLine).text.length
-    );
+    const range = new vscode.Range(startLine, 0, endLine, editor.document.lineAt(endLine).text.length);
     const snippet = editor.document.getText(range).slice(0, 4000);
     return `\n\n[Active Context - ${relPath} (lines ${startLine + 1}-${endLine + 1})]\n\`\`\`\n${snippet}\n\`\`\``;
   }
 
-  private requestApprovalFromWebview(
-    req: ToolApprovalRequest
-  ): Promise<ApprovalDecision> {
+  private requestApprovalFromWebview(req: ToolApprovalRequest): Promise<ApprovalDecision> {
     return new Promise<ApprovalDecision>((resolve) => {
       this.pendingApproval = { id: req.id, request: req, resolve };
-      this.view?.webview.postMessage({
-        type: 'toolApprovalRequest',
-        request: req
-      });
+      this.view?.webview.postMessage({ type: 'toolApprovalRequest', request: req });
     });
   }
 
@@ -1011,12 +971,8 @@ export class ChatViewProvider
     const controller = new AbortController();
     this.activeAbortController = controller;
 
-    const textAttachments = attachments.filter(
-      (a) => a.kind === 'text' && a.content
-    );
-    const imageAttachments = attachments.filter(
-      (a) => a.kind === 'image' && a.dataUrl
-    );
+    const textAttachments = attachments.filter((a) => a.kind === 'text' && a.content);
+    const imageAttachments = attachments.filter((a) => a.kind === 'image' && a.dataUrl);
 
     let filesBlock = '';
     for (const att of textAttachments) {
@@ -1064,9 +1020,7 @@ export class ChatViewProvider
     const tools = enableTools ? AGENT_TOOL_DEFINITIONS : undefined;
     const client = await this.getClient();
 
-    const selectedOpt = this.modelOptions.find(
-      (o) => o.id === this.selectedModel
-    );
+    const selectedOpt = this.modelOptions.find((o) => o.id === this.selectedModel);
     const candidateModels =
       selectedOpt && selectedOpt.candidateIds.length > 0
         ? selectedOpt.candidateIds
@@ -1110,10 +1064,7 @@ export class ChatViewProvider
           tools,
           signal: controller.signal,
           onThinking: (thinkDelta, activeModel) => {
-            if (
-              requestId !== this.activeRequestId ||
-              controller.signal.aborted
-            ) {
+            if (requestId !== this.activeRequestId || controller.signal.aborted) {
               return;
             }
             if (thinkingStartMs === null) {
@@ -1127,10 +1078,7 @@ export class ChatViewProvider
             });
           },
           onToken: (delta, activeModel) => {
-            if (
-              requestId !== this.activeRequestId ||
-              controller.signal.aborted
-            ) {
+            if (requestId !== this.activeRequestId || controller.signal.aborted) {
               return;
             }
             if (thinkingStartMs !== null && thinkingDurationMs === 0) {
@@ -1165,8 +1113,7 @@ export class ChatViewProvider
         this.usageHistory.push({
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           timestamp: new Date().toLocaleTimeString(),
-          requestedModel:
-            selectedOpt?.label || cleanModelLabel(this.selectedModel),
+          requestedModel: selectedOpt?.label || cleanModelLabel(this.selectedModel),
           resolvedModel: res.resolvedModel,
           promptTokens: res.promptTokens,
           completionTokens: res.completionTokens,
@@ -1184,20 +1131,14 @@ export class ChatViewProvider
           });
 
           for (const tc of res.toolCalls) {
-            if (
-              requestId !== this.activeRequestId ||
-              controller.signal.aborted
-            ) {
+            if (requestId !== this.activeRequestId || controller.signal.aborted) {
               break;
             }
             if (tc.type !== 'function') {
               continue;
             }
 
-            const summary = parseToolSummary(
-              tc.function.name,
-              tc.function.arguments
-            );
+            const summary = parseToolSummary(tc.function.name, tc.function.arguments);
             bubbleTools.push(summary);
             this.view?.webview.postMessage({
               type: 'toolStatus',
@@ -1205,18 +1146,23 @@ export class ChatViewProvider
               target: summary.target
             });
 
-            const toolRes = await executeAgentTool(
-              tc.function.name,
-              tc.function.arguments,
-              {
-                signal: controller.signal,
-                isWriteAllowedInChat: () => this.writeAllowedInChat,
-                isCommandAllowedInChat: () => this.commandAllowedInChat,
-                isCommandAlwaysAllowed: (cmdKey) =>
-                  this.allowedCommands.includes(cmdKey),
-                requestApproval: (req) => this.requestApprovalFromWebview(req)
+            const toolRes = await executeAgentTool(tc.function.name, tc.function.arguments, {
+              signal: controller.signal,
+              isWriteAllowedInChat: () => this.writeAllowedInChat,
+              isCommandAllowedInChat: () => this.commandAllowedInChat,
+              isCommandAlwaysAllowed: (cmdKey) => this.allowedCommands.includes(cmdKey),
+              requestApproval: (req) => this.requestApprovalFromWebview(req),
+              registerDiffPreview: (approvalId, relativePath, originalUri, proposedContent) => {
+                this.diffPreviews.set(approvalId, { relativePath, originalUri, proposedContent });
+                this.diffEmitter.fire(
+                  vscode.Uri.from({
+                    scheme: DIFF_SCHEME,
+                    path: `/${relativePath.replace(/\\/g, '/').replace(/^\/+/, '')}`,
+                    query: approvalId
+                  })
+                );
               }
-            );
+            });
 
             this.conversation.push({
               role: 'tool',
@@ -1230,14 +1176,10 @@ export class ChatViewProvider
             }
           }
 
-          if (
-            requestId !== this.activeRequestId ||
-            controller.signal.aborted
-          ) {
+          if (requestId !== this.activeRequestId || controller.signal.aborted) {
             hitLoopLimit = false;
             break;
           }
-
           if (stoppedByRejection) {
             hitLoopLimit = false;
             break;
@@ -1262,10 +1204,7 @@ export class ChatViewProvider
           continue;
         }
 
-        this.conversation.push({
-          role: 'assistant',
-          content: res.content || turnText
-        });
+        this.conversation.push({ role: 'assistant', content: res.content || turnText });
         if (!bubbleText && res.content) {
           bubbleText = res.content;
         }
@@ -1273,13 +1212,8 @@ export class ChatViewProvider
         break;
       }
 
-      if (
-        hitLoopLimit &&
-        requestId === this.activeRequestId &&
-        !controller.signal.aborted
-      ) {
-        const notice =
-          '\n\n_[Tool iteration limit reached for this turn.]_';
+      if (hitLoopLimit && requestId === this.activeRequestId && !controller.signal.aborted) {
+        const notice = '\n\n_[Tool iteration limit reached for this turn.]_';
         this.conversation.push({ role: 'assistant', content: notice });
         bubbleText += notice;
         this.view?.webview.postMessage({
@@ -1316,8 +1250,7 @@ export class ChatViewProvider
       }
     } catch (error: unknown) {
       const isAbort =
-        controller.signal.aborted ||
-        (error instanceof Error && error.name === 'AbortError');
+        controller.signal.aborted || (error instanceof Error && error.name === 'AbortError');
       if (isAbort) {
         if (requestId === this.activeRequestId) {
           const now = Date.now();
@@ -1363,9 +1296,7 @@ export class ChatViewProvider
   private async insertCodeAtCursor(code: string): Promise<void> {
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
-      vscode.window.showWarningMessage(
-        vscode.l10n.t('Open a file in the editor to insert code.')
-      );
+      vscode.window.showWarningMessage(vscode.l10n.t('Open a file in the editor to insert code.'));
       return;
     }
     await editor.edit((eb) => eb.insert(editor.selection.active, code));
@@ -1374,9 +1305,7 @@ export class ChatViewProvider
   private async replaceSelection(code: string): Promise<void> {
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
-      vscode.window.showWarningMessage(
-        vscode.l10n.t('Open a file in the editor to replace selection.')
-      );
+      vscode.window.showWarningMessage(vscode.l10n.t('Open a file in the editor to replace selection.'));
       return;
     }
     await editor.edit((eb) => eb.replace(editor.selection, code));

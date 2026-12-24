@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { ChatViewProvider } from './chatViewProvider';
+import { ChatViewProvider, DIFF_SCHEME } from './chatViewProvider';
 import { clearAgentTerminal } from './terminalRunner';
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -11,6 +11,10 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     provider,
+    vscode.workspace.registerTextDocumentContentProvider(
+      DIFF_SCHEME,
+      provider.diffContentProvider
+    ),
     vscode.window.registerWebviewViewProvider(ChatViewProvider.viewType, provider, {
       webviewOptions: { retainContextWhenHidden: true }
     }),

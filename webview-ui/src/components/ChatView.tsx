@@ -54,6 +54,7 @@ interface ChatViewProps {
   onRemoveAttachment: (id: string) => void;
   onSend: (text: string, includeContext: boolean) => void;
   onCancel: () => void;
+  onPreviewDiff: (id: string) => void;
   onResolveApproval: (
     id: string,
     action: 'allowOnce' | 'allowChat' | 'allowAlwaysCommand' | 'reject',
@@ -81,29 +82,68 @@ function ArrowDownTiny() {
   );
 }
 
-function formatToolLabel(
-  tool: ToolActivityItem | string,
-  t: TranslateFn
-): string {
+function formatToolLabel(tool: ToolActivityItem | string, t: TranslateFn): string {
   if (typeof tool === 'string') {
     if (tool === 'list_files') return t('tool.list_files');
+    if (tool === 'get_diagnostics') return t('tool.get_diagnostics');
     return t('tool.generic', tool);
   }
   const target = tool.target || '';
-  if (tool.toolName === 'list_files') {
-    return t('tool.list_files');
+  const short = target.length > 48 ? `${target.slice(0, 48)}...` : target;
+
+  switch (tool.toolName) {
+    case 'list_files':
+      return t('tool.list_files');
+    case 'search_files':
+      return t('tool.search_files', short);
+    case 'read_file':
+      return t('tool.read_file', short || 'file');
+    case 'get_symbols':
+      return t('tool.get_symbols', short || 'file');
+    case 'get_diagnostics':
+      return t('tool.get_diagnostics');
+    case 'edit_file':
+      return t('tool.edit_file', short || 'file');
+    case 'write_file':
+      return t('tool.write_file', short || 'file');
+    case 'move_file':
+      return t('tool.move_file', short);
+    case 'delete_file':
+      return t('tool.delete_file', short);
+    case 'run_command':
+      return t('tool.run_command', short);
+    case 'git_info':
+      return t('tool.git_info', short || 'status');
+    case 'fetch_url':
+      return t('tool.fetch_url', short);
+    default:
+      return t('tool.generic', tool.toolName);
   }
-  if (tool.toolName === 'read_file') {
-    return t('tool.read_file', target || 'file');
+}
+
+function getApprovalTitle(req: ToolApprovalRequest, t: TranslateFn): string {
+  switch (req.toolName) {
+    case 'run_command':
+      return t('approval.runTitle');
+    case 'edit_file':
+      return t('approval.editTitle');
+    case 'write_file':
+      return t('approval.writeTitle');
+    case 'move_file':
+      return t('approval.moveTitle');
+    case 'delete_file':
+      return t('approval.deleteTitle');
+    case 'fetch_url':
+      return t('approval.fetchTitle');
+    default:
+      return t('approval.readTitle');
   }
-  if (tool.toolName === 'write_file') {
-    return t('tool.write_file', target || 'file');
-  }
-  if (tool.toolName === 'run_command') {
-    const shortCmd = target.length > 52 ? `${target.slice(0, 52)}...` : target;
-    return t('tool.run_command', shortCmd);
-  }
-  return t('tool.generic', tool.toolName);
+}
+
+function getApprovalPrimaryLabel(req: ToolApprovalRequest, t: TranslateFn): string {
+  if (req.toolName === 'run_command') return t('approval.runOnce');
+  if (req.toolName === 'delete_file') return t('approval.deleteBtn');
+  return t('approval.allowOnce');
 }
 
 function formatThinkSeconds(ms?: number): string {
@@ -123,7 +163,6 @@ function ThinkingBlock({
   isLive?: boolean;
 }) {
   if (!thinking && !isLive) return null;
-
   return (
     <details className="thinking-card" open={Boolean(isLive)}>
       <summary className="thinking-header">
@@ -142,13 +181,7 @@ function ThinkingBlock({
   );
 }
 
-function CollapsibleError({
-  t,
-  rawError
-}: {
-  t: TranslateFn;
-  rawError: string;
-}) {
+function CollapsibleError({ t, rawError }: { t: TranslateFn; rawError: string }) {
   const text = String(rawError || t('chat.unknownError'));
   const isWarn = /429|503|cooldown|rate[- ]limit|quota/i.test(text);
   const codeMatch = text.match(/\b(400|401|403|404|429|500|502|503|504)\b/);
@@ -185,22 +218,13 @@ const AssistantMessage = memo(function AssistantMessage({
       {item.tools && item.tools.length > 0 && (
         <div className="msg-tools">
           {item.tools.map((tool, i) => (
-            <Badge
-              key={i}
-              variant="neutral"
-              label={`⚙ ${formatToolLabel(tool, t)}`}
-            />
+            <Badge key={i} variant="neutral" label={`⚙ ${formatToolLabel(tool, t)}`} />
           ))}
         </div>
       )}
 
       {item.thinking && (
-        <ThinkingBlock
-          t={t}
-          thinking={item.thinking}
-          durationMs={item.thinkingDurationMs}
-          isLive={false}
-        />
+        <ThinkingBlock t={t} thinking={item.thinking} durationMs={item.thinkingDurationMs} isLive={false} />
       )}
 
       {item.isError ? (
@@ -210,9 +234,7 @@ const AssistantMessage = memo(function AssistantMessage({
       ) : (
         <div
           onClick={onMarkdownClick}
-          dangerouslySetInnerHTML={{
-            __html: renderMarkdownHtml(item.text || '', t)
-          }}
+          dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(item.text || '', t) }}
         />
       )}
 
@@ -237,8 +259,7 @@ const AssistantMessage = memo(function AssistantMessage({
                 <span>{item.metrics.resolvedModel || '—'}</span>
               </span>
               <span>
-                · {Number(item.metrics.totalTokens || 0).toLocaleString()}{' '}
-                {t('chat.tokensWord')}
+                · {Number(item.metrics.totalTokens || 0).toLocaleString()} {t('chat.tokensWord')}
               </span>
               <span className="token-io-group">
                 (
@@ -281,6 +302,7 @@ export function ChatView({
   onRemoveAttachment,
   onSend,
   onCancel,
+  onPreviewDiff,
   onResolveApproval,
   onCodeAction,
   onCopyText
@@ -313,8 +335,7 @@ export function ChatView({
 
   useEffect(() => {
     const el = logRef.current;
-    if (!el) return;
-    if (isAtBottomRef.current) {
+    if (el && isAtBottomRef.current) {
       el.scrollTop = el.scrollHeight;
     }
   }, [messages, streamingBubble, pendingApproval]);
@@ -322,8 +343,7 @@ export function ChatView({
   const handleLogScroll = () => {
     const el = logRef.current;
     if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const atBottom = distanceFromBottom < 48;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
     isAtBottomRef.current = atBottom;
     setShowScrollBottom(!atBottom);
   };
@@ -350,7 +370,6 @@ export function ChatView({
     }
     const trimmed = prompt.trim();
     if (!trimmed && attachments.length === 0) return;
-
     isAtBottomRef.current = true;
     setShowScrollBottom(false);
     onSend(trimmed, includeEditorContext);
@@ -363,24 +382,16 @@ export function ChatView({
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (!isStreaming) {
-        handleSend();
-      }
+      if (!isStreaming) handleSend();
     }
   };
 
   const handleMarkdownClick = (e: MouseEvent<HTMLDivElement>) => {
-    const btn = (e.target as HTMLElement).closest(
-      'button[data-act]'
-    ) as HTMLElement | null;
+    const btn = (e.target as HTMLElement).closest('button[data-act]') as HTMLElement | null;
     if (!btn) return;
     e.preventDefault();
     e.stopPropagation();
-    const act = btn.getAttribute('data-act') as
-      | 'insert'
-      | 'replace'
-      | 'copy'
-      | null;
+    const act = btn.getAttribute('data-act') as 'insert' | 'replace' | 'copy' | null;
     const code = decodeURIComponent(btn.getAttribute('data-code') || '');
     if (act) {
       onCodeAction(act, code);
@@ -394,8 +405,8 @@ export function ChatView({
   const selectorSections = useMemo<SelectorSection[]>(() => {
     const strategies = modelOptions.filter((o) => o.category === 'strategy');
     const models = modelOptions.filter((o) => o.category === 'model');
-
     const sections: SelectorSection[] = [];
+
     if (strategies.length > 0) {
       sections.push({
         type: 'section',
@@ -422,21 +433,13 @@ export function ChatView({
       sections.push({
         type: 'section',
         title: t('chat.strategies'),
-        options: [
-          {
-            value: selectedModel,
-            label: selectedModel,
-            icon: <ModelLogo family="auto" size={13} />
-          }
-        ]
+        options: [{ value: selectedModel, label: selectedModel, icon: <ModelLogo family="auto" size={13} /> }]
       });
     }
     return sections;
   }, [modelOptions, selectedModel, t]);
 
-  const matchedPreset = SYSTEM_PRESETS.find(
-    (p) => p.defaultName === systemPresetName
-  );
+  const matchedPreset = SYSTEM_PRESETS.find((p) => p.defaultName === systemPresetName);
   const displayPresetName = matchedPreset
     ? t(matchedPreset.labelKey)
     : systemPresetName === 'Custom'
@@ -444,8 +447,7 @@ export function ChatView({
       : systemPresetName;
 
   const hasContent = messages.length > 0 || streamingBubble !== null;
-  const canSend =
-    isStreaming || prompt.trim().length > 0 || attachments.length > 0;
+  const canSend = isStreaming || prompt.trim().length > 0 || attachments.length > 0;
 
   return (
     <div className="view-section" style={{ position: 'relative' }}>
@@ -475,17 +477,12 @@ export function ChatView({
 
             <div className="empty-roles-card">
               <div className="empty-roles-label">{t('chat.pickRoleLabel')}</div>
-              <div
-                className="role-pills-grid"
-                style={{ justifyContent: 'center' }}
-              >
+              <div className="role-pills-grid" style={{ justifyContent: 'center' }}>
                 {SYSTEM_PRESETS.map((p) => (
                   <button
                     key={p.defaultName}
                     type="button"
-                    className={`role-pill-btn ${
-                      systemPresetName === p.defaultName ? 'is-active' : ''
-                    }`}
+                    className={`role-pill-btn ${systemPresetName === p.defaultName ? 'is-active' : ''}`}
                     onClick={() => onSelectPreset(t(p.promptKey), p.defaultName)}
                   >
                     {t(p.labelKey)}
@@ -493,12 +490,7 @@ export function ChatView({
                 ))}
               </div>
               <div style={{ marginTop: 2 }}>
-                <Button
-                  label={t('chat.customizeRole')}
-                  variant="ghost"
-                  size="sm"
-                  onClick={onOpenContext}
-                />
+                <Button label={t('chat.customizeRole')} variant="ghost" size="sm" onClick={onOpenContext} />
               </div>
             </div>
           </div>
@@ -515,21 +507,11 @@ export function ChatView({
                       </span>
                     ))}
                   </div>
-                  {(item.withContext ||
-                    (item.attachmentNames && item.attachmentNames.length > 0)) && (
+                  {(item.withContext || (item.attachmentNames && item.attachmentNames.length > 0)) && (
                     <div className="msg-badges">
-                      {item.withContext && (
-                        <Badge
-                          variant="neutral"
-                          label={t('chat.editorIncluded')}
-                        />
-                      )}
+                      {item.withContext && <Badge variant="neutral" label={t('chat.editorIncluded')} />}
                       {item.attachmentNames?.map((name, ni) => (
-                        <Badge
-                          key={`${name}-${ni}`}
-                          variant="neutral"
-                          label={`📄 ${name}`}
-                        />
+                        <Badge key={`${name}-${ni}`} variant="neutral" label={`📄 ${name}`} />
                       ))}
                     </div>
                   )}
@@ -550,41 +532,26 @@ export function ChatView({
                 {streamingBubble.tools.length > 0 && (
                   <div className="msg-tools">
                     {streamingBubble.tools.map((tool, i) => (
-                      <Badge
-                        key={i}
-                        variant="neutral"
-                        label={`⚙ ${formatToolLabel(tool, t)}`}
-                      />
+                      <Badge key={i} variant="neutral" label={`⚙ ${formatToolLabel(tool, t)}`} />
                     ))}
                   </div>
                 )}
 
                 {(streamingBubble.thinking ||
-                  (!streamingBubble.text &&
-                    streamingBubble.tools.length === 0)) && (
-                  <ThinkingBlock
-                    t={t}
-                    thinking={streamingBubble.thinking}
-                    isLive={!streamingBubble.text}
-                  />
+                  (!streamingBubble.text && streamingBubble.tools.length === 0)) && (
+                  <ThinkingBlock t={t} thinking={streamingBubble.thinking} isLive={!streamingBubble.text} />
                 )}
 
-                {!streamingBubble.text &&
-                  !streamingBubble.thinking &&
-                  streamingBubble.tools.length > 0 && (
-                    <div style={{ opacity: 0.65, fontSize: '12px' }}>
-                      {pendingApproval
-                        ? t('chat.waitingApproval')
-                        : t('chat.analyzing')}
-                    </div>
-                  )}
+                {!streamingBubble.text && !streamingBubble.thinking && streamingBubble.tools.length > 0 && (
+                  <div style={{ opacity: 0.65, fontSize: '12px' }}>
+                    {pendingApproval ? t('chat.waitingApproval') : t('chat.analyzing')}
+                  </div>
+                )}
 
                 {streamingBubble.text && (
                   <div
                     onClick={handleMarkdownClick}
-                    dangerouslySetInnerHTML={{
-                      __html: renderMarkdownHtml(streamingBubble.text, t)
-                    }}
+                    dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(streamingBubble.text, t) }}
                   />
                 )}
               </div>
@@ -604,21 +571,10 @@ export function ChatView({
         </button>
       )}
 
-      {/* Tarjeta minimalista de aprobación inline */}
       {pendingApproval && (
-        <div
-          className={`approval-card ${
-            pendingApproval.isDestructiveCommand ? 'is-destructive' : ''
-          }`}
-        >
+        <div className={`approval-card ${pendingApproval.isDestructiveCommand ? 'is-destructive' : ''}`}>
           <div className="approval-header">
-            <span className="approval-title">
-              {pendingApproval.toolName === 'run_command'
-                ? t('approval.runTitle')
-                : pendingApproval.toolName === 'write_file'
-                  ? t('approval.writeTitle')
-                  : t('approval.readTitle')}
-            </span>
+            <span className="approval-title">{getApprovalTitle(pendingApproval, t)}</span>
             {pendingApproval.isDestructiveCommand && (
               <Badge variant="error" label={t('approval.destructiveBadge')} />
             )}
@@ -635,23 +591,27 @@ export function ChatView({
             <button
               type="button"
               className="approval-btn is-primary"
-              onClick={() =>
-                onResolveApproval(pendingApproval.id, 'allowOnce')
-              }
+              onClick={() => onResolveApproval(pendingApproval.id, 'allowOnce')}
             >
-              {pendingApproval.toolName === 'run_command'
-                ? t('approval.runOnce')
-                : t('approval.allowOnce')}
+              {getApprovalPrimaryLabel(pendingApproval, t)}
             </button>
+
+            {pendingApproval.hasDiff && (
+              <button
+                type="button"
+                className="approval-btn"
+                onClick={() => onPreviewDiff(pendingApproval.id)}
+              >
+                {t('approval.viewDiff')}
+              </button>
+            )}
 
             {pendingApproval.allowChatOption && (
               <button
                 type="button"
                 className="approval-btn"
                 title={t('approval.allowChatTip')}
-                onClick={() =>
-                  onResolveApproval(pendingApproval.id, 'allowChat')
-                }
+                onClick={() => onResolveApproval(pendingApproval.id, 'allowChat')}
               >
                 {t('approval.allowChatShort')}
               </button>
@@ -662,9 +622,7 @@ export function ChatView({
                 type="button"
                 className="approval-btn"
                 title={t('approval.allowAlwaysTip')}
-                onClick={() =>
-                  onResolveApproval(pendingApproval.id, 'allowAlwaysCommand')
-                }
+                onClick={() => onResolveApproval(pendingApproval.id, 'allowAlwaysCommand')}
               >
                 {t('approval.allowAlwaysShort')}
               </button>
@@ -674,16 +632,10 @@ export function ChatView({
               type="button"
               className="approval-btn is-reject"
               onClick={() =>
-                onResolveApproval(
-                  pendingApproval.id,
-                  'reject',
-                  rejectReason.trim() || undefined
-                )
+                onResolveApproval(pendingApproval.id, 'reject', rejectReason.trim() || undefined)
               }
             >
-              {rejectReason.trim()
-                ? t('approval.rejectWithFeedback')
-                : t('approval.reject')}
+              {rejectReason.trim() ? t('approval.rejectWithFeedback') : t('approval.reject')}
             </button>
           </div>
 
@@ -695,24 +647,17 @@ export function ChatView({
             onChange={(e) => setRejectReason(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
-                onResolveApproval(
-                  pendingApproval.id,
-                  'reject',
-                  rejectReason.trim() || undefined
-                );
+                onResolveApproval(pendingApproval.id, 'reject', rejectReason.trim() || undefined);
               }
             }}
           />
         </div>
       )}
 
-      {/* Barra de actividad en vivo sobre la caja de texto */}
       {isStreaming && currentActivity && !pendingApproval && (
         <div className="activity-bar">
           <span className="thinking-dot is-live" />
-          <span className="activity-bar-text">
-            {formatToolLabel(currentActivity, t)}
-          </span>
+          <span className="activity-bar-text">{formatToolLabel(currentActivity, t)}</span>
         </div>
       )}
 
@@ -724,16 +669,8 @@ export function ChatView({
                 key={att.id}
                 variant="neutral"
                 label={
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4
-                    }}
-                  >
-                    <span>
-                      {att.kind === 'image' ? '🖼' : '📄'} {att.name}
-                    </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <span>{att.kind === 'image' ? '🖼' : '📄'} {att.name}</span>
                     <button
                       type="button"
                       className="att-remove"
@@ -791,18 +728,10 @@ export function ChatView({
 
             <span
               className={`tip-wrap tip-up-left ${includeEditorContext ? 'ctx-active-pill' : ''}`}
-              data-tip={
-                includeEditorContext
-                  ? t('chat.attachEditorOn')
-                  : t('chat.attachEditorOff')
-              }
+              data-tip={includeEditorContext ? t('chat.attachEditorOn') : t('chat.attachEditorOff')}
             >
               <IconButton
-                label={
-                  includeEditorContext
-                    ? t('chat.attachEditorOn')
-                    : t('chat.attachEditorOff')
-                }
+                label={includeEditorContext ? t('chat.attachEditorOn') : t('chat.attachEditorOff')}
                 variant="ghost"
                 size="sm"
                 icon={<PaperclipIcon />}
@@ -813,14 +742,10 @@ export function ChatView({
 
           <span
             className="tip-wrap tip-up-right"
-            data-tip={
-              isStreaming ? t('chat.cancelGeneration') : t('chat.sendMessage')
-            }
+            data-tip={isStreaming ? t('chat.cancelGeneration') : t('chat.sendMessage')}
           >
             <IconButton
-              label={
-                isStreaming ? t('chat.cancelGeneration') : t('chat.sendMessage')
-              }
+              label={isStreaming ? t('chat.cancelGeneration') : t('chat.sendMessage')}
               variant={canSend ? 'primary' : 'secondary'}
               size="sm"
               icon={isStreaming ? <StopIcon /> : <ArrowRightIcon />}

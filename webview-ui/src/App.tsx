@@ -131,7 +131,6 @@ export function App() {
     items?: string[];
   }>({ kind: 'none' });
 
-  // Si cambia el idioma y la conversación usa un preset estándar (no personalizado), traducimos el System Prompt
   useEffect(() => {
     const matched = SYSTEM_PRESETS.find(
       (p) => p.defaultName === systemPresetName
@@ -623,6 +622,9 @@ export function App() {
               });
             }}
             onCancel={() => vscode.postMessage({ type: 'cancelGeneration' })}
+            onPreviewDiff={(id) =>
+              vscode.postMessage({ type: 'previewToolDiff', id })
+            }
             onResolveApproval={(id, action, reason) =>
               vscode.postMessage({
                 type: 'toolApprovalResponse',
