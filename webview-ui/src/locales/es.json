@@ -171,5 +171,6 @@
   "settings.defaultHint": "Con tu API Key ya ves todos tus modelos y proveedores activos.",
   "settings.searching": "Buscando servidor y credenciales...",
   "settings.detectedPrefix": "Detectado: {0}",
-  "settings.notDetected": "No se detectó servidor activo; verifica URL y API Key."
+  "settings.notDetected": "No se detectó servidor activo; verifica URL y API Key.",
+  "settings.iterationsLabel": "Máx. iteraciones de herramientas por turno"
 }

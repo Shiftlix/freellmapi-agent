@@ -171,5 +171,6 @@
   "settings.defaultHint": "Your API Key is enough to list all active models and providers.",
   "settings.searching": "Searching for active server and credentials...",
   "settings.detectedPrefix": "Detected: {0}",
-  "settings.notDetected": "No active server detected; check URL and API Key."
+  "settings.notDetected": "No active server detected; check URL and API Key.",
+  "settings.iterationsLabel": "Max tool iterations per turn"
 }

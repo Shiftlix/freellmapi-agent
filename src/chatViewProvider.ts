@@ -244,6 +244,11 @@ export class ChatViewProvider
             nextLanguage,
             vscode.ConfigurationTarget.Global
           );
+          await cfg.update(
+            'maxToolIterations',
+            Number(msg.maxToolIterations) || 25,
+            vscode.ConfigurationTarget.Global
+          );
           if (nextApiKey) {
             await this.secrets.store(SECRET_KEY_API, nextApiKey);
           } else {
@@ -862,6 +867,7 @@ export class ChatViewProvider
       apiKey,
       dashboardToken,
       language: cfg.get<string>('language') || 'auto',
+      maxToolIterations: cfg.get<number>('maxToolIterations') ?? 25,
       vscodeLanguage: vscode.env.language || 'en'
     });
   }
@@ -1054,6 +1060,7 @@ export class ChatViewProvider
 
     const cfg = vscode.workspace.getConfiguration('freellmapi');
     const enableTools = cfg.get<boolean>('enableTools') ?? true;
+    const maxToolIterations = cfg.get<number>('maxToolIterations') ?? 25;
     const tools = enableTools ? AGENT_TOOL_DEFINITIONS : undefined;
     const client = await this.getClient();
 
@@ -1086,7 +1093,7 @@ export class ChatViewProvider
     let thinkingDurationMs = 0;
 
     try {
-      let maxLoops = 8;
+      let maxLoops = maxToolIterations;
       let hitLoopLimit = true;
       let stoppedByRejection = false;
 

@@ -12,6 +12,8 @@
   "config.apiKey.description": "Optional fallback key (recommended to store via the extension Settings view using SecretStorage)",
   "config.defaultMode.description": "Default routing strategy or model ID (auto, auto:balanced, auto:smart, auto:fast, auto:reliable, fusion, or model ID)",
   "config.enableTools.description": "Allow the agent to use workspace file and terminal tools (with confirmation)",
+  "config.maxToolIterations.description": "Maximum agent tool-loop iterations per turn. Higher values allow longer multi-step tasks.",
   "config.language.description": "UI language override (auto uses VS Code's display language, or set 'en', 'es', etc.)",
-  "cmd.clearTerminal": "FreeLLMAPI: Clear Agent Terminal"
+  "cmd.clearTerminal": "FreeLLMAPI: Clear Agent Terminal",
+  "settings.iterationsLabel": "Max tool iterations"
 }

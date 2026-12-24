@@ -11,13 +11,15 @@ interface SettingsViewProps {
   apiKey: string;
   dashboardToken: string;
   language: string;
+  maxToolIterations: number;
   detectHint: string;
   onAutoDetect: () => void;
   onSave: (
     baseUrl: string,
     apiKey: string,
     dashboardToken: string,
-    language: string
+    language: string,
+    maxToolIterations: number
   ) => void;
   onBack: () => void;
 }
@@ -28,6 +30,7 @@ export function SettingsView({
   apiKey,
   dashboardToken,
   language,
+  maxToolIterations,
   detectHint,
   onAutoDetect,
   onSave,
@@ -37,6 +40,7 @@ export function SettingsView({
   const [key, setKey] = useState(apiKey);
   const [dash, setDash] = useState(dashboardToken);
   const [lang, setLang] = useState(language || 'auto');
+  const [iters, setIters] = useState(maxToolIterations || 25);
 
   useEffect(() => {
     setUrl(baseUrl);
@@ -53,6 +57,10 @@ export function SettingsView({
   useEffect(() => {
     setLang(language || 'auto');
   }, [language]);
+
+  useEffect(() => {
+    setIters(maxToolIterations || 25);
+  }, [maxToolIterations]);
 
   const languageOptions = [
     { value: 'auto', label: t('settings.languageAuto') },
@@ -108,6 +116,14 @@ export function SettingsView({
             onChange={(val) => setLang(val)}
           />
 
+          <TextInput
+            label={t('settings.iterationsLabel')}
+            type="text"
+            width="100%"
+            value={iters.toString()}
+            onChange={(val) => setIters(Number(val.replace(/[^0-9]/g, '')) || 1)}
+          />
+
           <div
             style={{
               display: 'flex',
@@ -126,7 +142,7 @@ export function SettingsView({
               label={t('settings.save')}
               variant="primary"
               size="sm"
-              onClick={() => onSave(url, key, dash, lang)}
+              onClick={() => onSave(url, key, dash, lang, iters)}
             />
           </div>
 

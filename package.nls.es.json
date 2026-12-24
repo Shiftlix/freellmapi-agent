@@ -12,6 +12,8 @@
   "config.apiKey.description": "Clave de respaldo opcional (se recomienda guardarla desde el panel de configuración de la extensión para usar almacenamiento seguro)",
   "config.defaultMode.description": "Estrategia o modelo por defecto (auto, auto:balanced, auto:smart, auto:fast, auto:reliable, fusion o ID de modelo)",
   "config.enableTools.description": "Permitir al agente usar herramientas sobre archivos y terminal (con confirmación)",
+  "config.maxToolIterations.description": "Máximo de iteraciones del bucle de herramientas por turno. Valores altos permiten tareas largas de varios pasos.",
   "config.language.description": "Idioma de la interfaz ('auto' usa el idioma de VS Code, o define 'en', 'es', etc.)",
-  "cmd.clearTerminal": "FreeLLMAPI: Limpiar Terminal del Agente"
+  "cmd.clearTerminal": "FreeLLMAPI: Limpiar Terminal del Agente",
+  "settings.iterationsLabel": "Max. iteraciones de herramientas"
 }

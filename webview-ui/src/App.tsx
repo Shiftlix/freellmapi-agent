@@ -123,7 +123,8 @@ export function App() {
   const [config, setConfig] = useState({
     baseUrl: 'http://127.0.0.1:31415/v1',
     apiKey: '',
-    dashboardToken: ''
+    dashboardToken: '',
+    maxToolIterations: 25
   });
   const [detectHintState, setDetectHintState] = useState<{
     kind: 'none' | 'searching' | 'detected' | 'notFound';
@@ -176,7 +177,8 @@ export function App() {
           setConfig({
             baseUrl: msg.baseUrl || 'http://127.0.0.1:31415/v1',
             apiKey: msg.apiKey || '',
-            dashboardToken: msg.dashboardToken || ''
+            dashboardToken: msg.dashboardToken || '',
+            maxToolIterations: Number(msg.maxToolIterations) || 25
           });
           if (msg.language) setLanguageSetting(String(msg.language));
           if (msg.vscodeLanguage) setVscodeLanguage(String(msg.vscodeLanguage));
@@ -674,20 +676,22 @@ export function App() {
             baseUrl={config.baseUrl}
             apiKey={config.apiKey}
             dashboardToken={config.dashboardToken}
+            maxToolIterations={config.maxToolIterations}
             language={languageSetting}
             detectHint={detectHintText}
             onAutoDetect={() => {
               setDetectHintState({ kind: 'searching' });
               vscode.postMessage({ type: 'autoDetectConfig' });
             }}
-            onSave={(baseUrl, apiKey, dashboardToken, language) => {
+            onSave={(baseUrl, apiKey, dashboardToken, language, maxToolIterations) => {
               setLanguageSetting(language);
               vscode.postMessage({
                 type: 'saveConfig',
                 baseUrl,
                 apiKey,
                 dashboardToken,
-                language
+                language,
+                maxToolIterations
               });
               setView('chat');
             }}

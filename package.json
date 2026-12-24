@@ -8,11 +8,6 @@
     "name": "Shiftlix Labs",
     "url": "https://github.com/Shiftlix"
   },
-  "icon": "media/store-icon.png",
-  "galleryBanner": {
-    "color": "#090D16",
-    "theme": "dark"
-  },
   "license": "MIT",
   "homepage": "https://github.com/Shiftlix/freellmapi-agent#readme",
   "repository": {
@@ -29,36 +24,22 @@
     "chat",
     "llm"
   ],
-  "engines": {
-    "vscode": "^1.85.0"
-  },
   "categories": [
     "AI",
     "Chat"
   ],
-  "l10n": "./l10n",
+  "icon": "media/store-icon.png",
+  "galleryBanner": {
+    "color": "#090D16",
+    "theme": "dark"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
   "main": "./dist/extension.js",
+  "l10n": "./l10n",
   "activationEvents": [],
   "contributes": {
-    "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "freellmapi-sidebar",
-          "title": "%viewsContainer.title%",
-          "icon": "media/ide-icon.svg"
-        }
-      ]
-    },
-    "views": {
-      "freellmapi-sidebar": [
-        {
-          "type": "webview",
-          "id": "freellmapi.chatView",
-          "name": "%view.chat.name%",
-          "icon": "media/ide-icon.svg"
-        }
-      ]
-    },
     "commands": [
       {
         "command": "freellmapi.focusChat",
@@ -81,6 +62,25 @@
         "title": "%cmd.clearTerminal%"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "freellmapi-sidebar",
+          "title": "%viewsContainer.title%",
+          "icon": "media/ide-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "freellmapi-sidebar": [
+        {
+          "type": "webview",
+          "id": "freellmapi.chatView",
+          "name": "%view.chat.name%",
+          "icon": "media/ide-icon.svg"
+        }
+      ]
+    },
     "menus": {
       "editor/context": [
         {
@@ -119,6 +119,13 @@
           "default": true,
           "description": "%config.enableTools.description%"
         },
+        "freellmapi.maxToolIterations": {
+          "type": "number",
+          "default": 25,
+          "minimum": 4,
+          "maximum": 100,
+          "description": "%config.maxToolIterations.description%"
+        },
         "freellmapi.language": {
           "type": "string",
           "default": "auto",
@@ -128,12 +135,12 @@
     }
   },
   "scripts": {
-    "vscode:prepublish": "npx esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --minify && npm run compile:webview",
     "compile:ext": "npx esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap",
     "compile:webview": "npm --prefix webview-ui run build",
     "compile": "npm run compile:ext && npm run compile:webview",
+    "watch": "npx esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap --watch",
     "check-types": "tsc --noEmit",
-    "watch": "npx esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap --watch"
+    "vscode:prepublish": "npx esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --minify && npm run compile:webview"
   },
   "dependencies": {
     "openai": "^4.77.0"
